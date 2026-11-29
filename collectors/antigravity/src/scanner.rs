@@ -1,0 +1,824 @@
+//! Antigravity 增量扫描与思考等级补全逻辑（100% 兼容历史 `source_key` 与 `request_id`）。
+
+use std::collections::{HashMap, HashSet};
+
+use agent2api_collector_sdk::{
+    file_name, file_stem, fs, join_path, join_segments, parent_path, parse_rfc3339_ms, sqlite,
+    types::{DiscoveredRoot, FileState, FileUpdate, ScanInput, ScanOutput, ScanRecord},
+};
+use serde_json::{json, Value};
+
+const SQLITE_PAGE_ROWS: usize = 300;
+const BATCH_MAX_PARSED_FILES: usize = 16;
+const BATCH_MAX_RECORDS: usize = 1500;
+
+/// 分页读取 `(idx, blob)` 表，防止单个 40 MiB+ 大对话库在一次宿主调用中突破 32 MiB 消息上限。
+pub(crate) fn query_idx_blob_pages(
+    db_path: &str,
+    table: &str,
+    blob_col: &str,
+) -> Option<Vec<(i64, Vec<u8>)>> {
+    let mut all = Vec::new();
+    let mut last_idx: Option<i64> = None;
+    let first_sql = format!("SELECT idx, {blob_col} FROM {table} ORDER BY idx ASC LIMIT {SQLITE_PAGE_ROWS}");
+    let next_sql = format!(
+        "SELECT idx, {blob_col} FROM {table} WHERE idx > ?1 ORDER BY idx ASC LIMIT {SQLITE_PAGE_ROWS}"
+    );
+    for _page in 0..200 {
+        let qr = match last_idx {
+            None => sqlite::query_ok(db_path, &first_sql, &[]),
+            Some(cursor) => sqlite::query_ok(db_path, &next_sql, &[json!(cursor)]),
+        };
+        let Some(qr) = qr else {
+            return if all.is_empty() { None } else { Some(all) };
+        };
+        let count = qr.rows.len();
+        if count == 0 {
+            break;
+        }
+        let mut page_last = None;
+        for row in qr.rows {
+            let Some(idx) = row.first().and_then(sqlite::cell_i64) else {
+                continue;
+            };
+            page_last = Some(idx);
+            if let Some(data) = row.get(1).and_then(sqlite::cell_bytes) {
+                all.push((idx, data));
+            }
+        }
+        if count < SQLITE_PAGE_ROWS {
+            break;
+        }
+        match page_last {
+            Some(next) if last_idx.map_or(true, |prev| next > prev) => last_idx = Some(next),
+            _ => break,
+        }
+    }
+    Some(all)
+}
+
+use crate::account::{detect_root_email, fallback_account_label};
+use crate::protobuf::{
+    canonical_reasoning_level, decode_workspace_uri, extract_reasoning_from_display_label,
+    parse_gen_metadata, parse_step_metadata, split_model_effort_suffix,
+    strip_gemini_deployment_suffix,
+};
+
+#[derive(Clone, Debug, Default)]
+struct ConversationSummaryMeta {
+    title: String,
+    workspace_uri: String,
+}
+
+struct ExtractedStep {
+    step_index: i64,
+    model_raw: String,
+    model_norm: String,
+    reasoning: String,
+    began_ms: Option<i64>,
+    first_ms: Option<i64>,
+    ended_ms: Option<i64>,
+    uncached_input: i64,
+    output: i64,
+    cache_write: i64,
+    cache_read: i64,
+    response_id: String,
+}
+
+pub fn split_transcript_model_and_reasoning(raw: &str) -> (String, String, Option<String>) {
+    let (no_paren, paren_level) = extract_reasoning_from_display_label(raw);
+    let deploy_stripped = strip_gemini_deployment_suffix(&no_paren);
+    let (base, suffix_level) =
+        split_model_effort_suffix(&deploy_stripped, paren_level.as_deref() == Some("max"));
+    let reasoning = paren_level.or(suffix_level);
+    if reasoning.is_some() {
+        (base.clone(), base, reasoning)
+    } else {
+        (no_paren, deploy_stripped, None)
+    }
+}
+
+pub fn transcript_row_explicit_reasoning(row: &Value) -> Option<String> {
+    for key in [
+        "reasoning_effort",
+        "reasoningEffort",
+        "thinking_level",
+        "thinkingLevel",
+        "effort",
+    ] {
+        if let Some(raw) = row.get(key).and_then(Value::as_str) {
+            if let Some(level) = canonical_reasoning_level(raw) {
+                return Some(level.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 保持与原内置 Antigravity 采集器逐字节一致的哈希，确保历史 21,309+ 条记录无缝续接不重导。
+fn legacy_antigravity_request_id(source_key: &str) -> String {
+    let bytes = source_key.as_bytes();
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for (idx, &b) in bytes.iter().enumerate() {
+        h1 ^= u64::from(b);
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 ^= u64::from(b).wrapping_add((idx as u64).wrapping_mul(31));
+        h2 = h2.wrapping_mul(0x9e3779b97f4a7c15).rotate_left(13);
+    }
+    format!("ld-ag-{h1:016x}{h2:016x}")
+}
+
+fn normalize_root_path(path: &str) -> String {
+    let name = file_name(path);
+    if name.eq_ignore_ascii_case("conversations") || name.eq_ignore_ascii_case("brain") {
+        if let Some(parent) = parent_path(path) {
+            return parent;
+        }
+    }
+    path.to_string()
+}
+
+fn load_conversation_summaries(root_path: &str) -> HashMap<String, ConversationSummaryMeta> {
+    let db = join_path(root_path, "conversation_summaries.db");
+    let Ok(st) = fs::stat(&db) else {
+        return HashMap::new();
+    };
+    if !st.exists || !st.is_file {
+        return HashMap::new();
+    }
+    let res = sqlite::query(
+        &db,
+        "SELECT conversation_id, title, preview, workspace_uris FROM conversation_summaries",
+        &[],
+    )
+    .or_else(|_| {
+        sqlite::query(
+            &db,
+            "SELECT conversation_id, title, '' AS preview, workspace_uris FROM conversation_summaries",
+            &[],
+        )
+    });
+    let Ok(qr) = res else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::new();
+    for row in qr.rows {
+        let conv_id = row.first().and_then(sqlite::cell_str).unwrap_or_default();
+        if conv_id.trim().is_empty() {
+            continue;
+        }
+        let title_raw = row.get(1).and_then(sqlite::cell_str).unwrap_or_default();
+        let preview_raw = row.get(2).and_then(sqlite::cell_str).unwrap_or_default();
+        let ws_raw = row.get(3).and_then(sqlite::cell_str).unwrap_or_default();
+        let title = if !title_raw.trim().is_empty() {
+            title_raw.trim().to_string()
+        } else {
+            preview_raw.trim().chars().take(80).collect()
+        };
+        map.insert(
+            conv_id,
+            ConversationSummaryMeta {
+                title,
+                workspace_uri: decode_workspace_uri(&ws_raw),
+            },
+        );
+    }
+    map
+}
+
+pub fn find_transcript_path(root_path: &str, conv_id: &str) -> Option<String> {
+    for name in ["transcript_full.jsonl", "transcript.jsonl"] {
+        let cand = join_segments(root_path, &["brain", conv_id, ".system_generated", "logs", name]);
+        if fs::stat(&cand).ok().is_some_and(|s| s.exists && s.is_file) {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn build_record(
+    root: &DiscoveredRoot,
+    conv_id: &str,
+    summary: Option<&ConversationSummaryMeta>,
+    db_path: Option<&str>,
+    transcript_path: Option<&str>,
+    detected_email: Option<&str>,
+    now_ms: i64,
+    step: ExtractedStep,
+) -> ScanRecord {
+    let ts = step
+        .ended_ms
+        .filter(|v| *v > 0)
+        .or(step.began_ms.filter(|v| *v > 0))
+        .unwrap_or(now_ms);
+    let duration_ms = match (step.began_ms, step.ended_ms) {
+        (Some(b), Some(e)) if e >= b => e - b,
+        _ => 0,
+    };
+    let first_response_ms = match (step.began_ms, step.first_ms) {
+        (Some(b), Some(f)) if f >= b => Some(f - b),
+        _ => None,
+    };
+    let prompt_tokens = step
+        .uncached_input
+        .saturating_add(step.cache_read)
+        .saturating_add(step.cache_write)
+        .max(0);
+    let completion_tokens = step.output.max(0);
+
+    let model = if step.model_norm.is_empty() {
+        "antigravity".to_string()
+    } else {
+        step.model_norm
+    };
+    let client_model = if step.model_raw.is_empty() {
+        model.clone()
+    } else {
+        step.model_raw
+    };
+
+    let source_key = if !step.response_id.is_empty() {
+        format!("antigravity:{}:{}:r:{}", root.kind, conv_id, step.response_id)
+    } else {
+        format!("antigravity:{}:{}:s:{}", root.kind, conv_id, step.step_index)
+    };
+    let request_id = legacy_antigravity_request_id(&source_key);
+    let kind_slug = if root.kind.trim().is_empty() {
+        "unknown"
+    } else {
+        root.kind.trim()
+    };
+
+    ScanRecord {
+        source_key,
+        request_id,
+        provider: "antigravity".to_string(),
+        client: "Antigravity".to_string(),
+        root_kind: root.kind.clone(),
+        account_id: format!("local-direct:antigravity:{kind_slug}"),
+        account_name: fallback_account_label(&root.kind).to_string(),
+        account_email_hint: detected_email.map(ToString::to_string),
+        model,
+        client_model,
+        reasoning: step.reasoning,
+        protocol: "gemini".to_string(),
+        ts,
+        duration_ms,
+        first_response_ms,
+        prompt_tokens,
+        completion_tokens,
+        cache_read_tokens: step.cache_read.max(0),
+        cache_creation_tokens: step.cache_write.max(0),
+        conversation_id: conv_id.to_string(),
+        conversation_title: summary.map(|s| s.title.clone()).unwrap_or_default(),
+        workspace_uri: summary.map(|s| s.workspace_uri.clone()).unwrap_or_default(),
+        db_path: db_path.unwrap_or("").to_string(),
+        transcript_path: transcript_path.unwrap_or("").to_string(),
+        step_index: step.step_index,
+        response_id: step.response_id,
+    }
+}
+
+fn scan_conversation_db(
+    root: &DiscoveredRoot,
+    db_path: &str,
+    conv_id: &str,
+    summary: Option<&ConversationSummaryMeta>,
+    transcript_path: Option<&str>,
+    detected_email: Option<&str>,
+    prev_state: Option<&FileState>,
+    force_rescan: bool,
+    now_ms: i64,
+) -> (Vec<ScanRecord>, Option<FileUpdate>, bool, bool) {
+    let Ok(stat) = fs::stat(db_path) else {
+        return (Vec::new(), None, false, false);
+    };
+    if !stat.exists || !stat.is_file {
+        return (Vec::new(), None, false, false);
+    }
+    let mtime_ms = stat.fingerprint_mtime_ms;
+    let size_bytes = stat.fingerprint_size_bytes;
+    if !force_rescan {
+        if let Some(prev) = prev_state {
+            if prev.mtime_ms == mtime_ms && prev.size_bytes == size_bytes {
+                return (Vec::new(), None, true, false);
+            }
+        }
+    }
+
+    let mut gen_models: HashMap<i64, (String, String)> = HashMap::new();
+    let mut step_to_gen: HashMap<i64, i64> = HashMap::new();
+    if let Some(rows) = query_idx_blob_pages(db_path, "gen_metadata", "data") {
+        for (gen_idx, data) in rows {
+            let parsed = parse_gen_metadata(gen_idx, &data);
+            if parsed.model.is_some() || parsed.reasoning.is_some() {
+                gen_models.insert(
+                    gen_idx,
+                    (
+                        parsed.model.unwrap_or_default(),
+                        parsed.reasoning.unwrap_or_default(),
+                    ),
+                );
+            }
+            for (step_idx, g_idx) in parsed.step_indices {
+                step_to_gen.insert(step_idx, g_idx);
+            }
+        }
+    }
+
+    let Some(step_rows) = query_idx_blob_pages(db_path, "steps", "metadata") else {
+        return (
+            Vec::new(),
+            Some(FileUpdate {
+                file_path: db_path.to_string(),
+                mtime_ms,
+                size_bytes,
+                last_step_idx: -1,
+            }),
+            false,
+            true,
+        );
+    };
+    let mut raw_steps = Vec::with_capacity(step_rows.len());
+    for (step_idx, data) in step_rows {
+        raw_steps.push((step_idx, parse_step_metadata(&data)));
+    }
+
+    let mut fallback_models: Vec<(i64, &(String, String))> =
+        gen_models.iter().map(|(k, v)| (*k, v)).collect();
+    fallback_models.sort_by_key(|(k, _)| *k);
+
+    let resolve_model = |gen_idx: i64| -> (String, String, String) {
+        if let Some((raw, reasoning)) = gen_models.get(&gen_idx) {
+            return (
+                raw.clone(),
+                strip_gemini_deployment_suffix(raw),
+                reasoning.clone(),
+            );
+        }
+        if let Some((_, (raw, reasoning))) =
+            fallback_models.iter().rfind(|(idx, _)| *idx <= gen_idx)
+        {
+            return (
+                raw.clone(),
+                strip_gemini_deployment_suffix(raw),
+                reasoning.clone(),
+            );
+        }
+        if let Some((_, (raw, reasoning))) = fallback_models.last() {
+            return (
+                raw.clone(),
+                strip_gemini_deployment_suffix(raw),
+                reasoning.clone(),
+            );
+        }
+        (String::new(), String::new(), String::new())
+    };
+
+    let mut collapsed: Vec<ExtractedStep> = Vec::new();
+    let mut resp_positions: HashMap<String, usize> = HashMap::new();
+    let mut saw_any_usage = false;
+
+    for (step_idx, meta) in raw_steps {
+        let has_usage = meta.uncached_input > 0
+            || meta.output > 0
+            || meta.cache_read > 0
+            || meta.cache_write > 0
+            || !meta.response_id.is_empty();
+        if has_usage {
+            saw_any_usage = true;
+        } else {
+            continue;
+        }
+        let gen_idx = step_to_gen
+            .get(&step_idx)
+            .copied()
+            .or(meta.gen_idx)
+            .unwrap_or(0);
+        let (model_raw, model_norm, reasoning) = resolve_model(gen_idx);
+
+        if !meta.response_id.is_empty() {
+            if let Some(&pos) = resp_positions.get(&meta.response_id) {
+                let existing = &mut collapsed[pos];
+                existing.began_ms = match (existing.began_ms, meta.began_ms) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                existing.first_ms = match (existing.first_ms, meta.first_ms) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                existing.ended_ms = match (existing.ended_ms, meta.ended_ms) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                existing.uncached_input = existing.uncached_input.max(meta.uncached_input);
+                existing.output = existing.output.max(meta.output);
+                existing.cache_write = existing.cache_write.max(meta.cache_write);
+                existing.cache_read = existing.cache_read.max(meta.cache_read);
+                if existing.model_norm.is_empty() && !model_norm.is_empty() {
+                    existing.model_raw = model_raw;
+                    existing.model_norm = model_norm;
+                }
+                if existing.reasoning.is_empty() && !reasoning.is_empty() {
+                    existing.reasoning = reasoning;
+                }
+                continue;
+            }
+            resp_positions.insert(meta.response_id.clone(), collapsed.len());
+        }
+
+        collapsed.push(ExtractedStep {
+            step_index: step_idx,
+            model_raw,
+            model_norm,
+            reasoning,
+            began_ms: meta.began_ms,
+            first_ms: meta.first_ms,
+            ended_ms: meta.ended_ms,
+            uncached_input: meta.uncached_input,
+            output: meta.output,
+            cache_write: meta.cache_write,
+            cache_read: meta.cache_read,
+            response_id: meta.response_id,
+        });
+    }
+
+    let last_done = prev_state.map(|s| s.last_step_idx).unwrap_or(-1);
+    let mut new_last = if force_rescan { -1 } else { last_done };
+    let mut blocked_in_progress = false;
+    let mut items = Vec::new();
+
+    for step in collapsed {
+        let in_progress = step.ended_ms.is_none()
+            && step.output == 0
+            && step.uncached_input == 0
+            && step.cache_read == 0;
+        if in_progress {
+            blocked_in_progress = true;
+            continue;
+        }
+        if !force_rescan && last_done >= 0 && step.step_index <= last_done {
+            continue;
+        }
+        if !blocked_in_progress && step.step_index > new_last {
+            new_last = step.step_index;
+        }
+        items.push(build_record(
+            root,
+            conv_id,
+            summary,
+            Some(db_path),
+            transcript_path,
+            detected_email,
+            now_ms,
+            step,
+        ));
+    }
+
+    let update = if !blocked_in_progress || new_last >= 0 {
+        Some(FileUpdate {
+            file_path: db_path.to_string(),
+            mtime_ms,
+            size_bytes,
+            last_step_idx: new_last,
+        })
+    } else {
+        None
+    };
+    (items, update, saw_any_usage, true)
+}
+
+fn scan_transcript_fallback(
+    root: &DiscoveredRoot,
+    conv_id: &str,
+    summary: Option<&ConversationSummaryMeta>,
+    db_path: Option<&str>,
+    transcript_path: &str,
+    detected_email: Option<&str>,
+    prev_state: Option<&FileState>,
+    force_rescan: bool,
+    now_ms: i64,
+) -> (Vec<ScanRecord>, Option<FileUpdate>) {
+    let Ok(stat) = fs::stat(transcript_path) else {
+        return (Vec::new(), None);
+    };
+    if !stat.exists || !stat.is_file {
+        return (Vec::new(), None);
+    }
+    if !force_rescan {
+        if let Some(prev) = prev_state {
+            if prev.mtime_ms == stat.mtime_ms && prev.size_bytes == stat.size_bytes {
+                return (Vec::new(), None);
+            }
+        }
+    }
+    let Ok(content) = fs::read_text(transcript_path, 32 * 1024 * 1024) else {
+        return (Vec::new(), None);
+    };
+    let last_done = if force_rescan {
+        -1
+    } else {
+        prev_state.map(|s| s.last_step_idx).unwrap_or(-1)
+    };
+
+    let (db_model, db_reasoning) = db_path
+        .and_then(|p| {
+            let qr = sqlite::query_ok(p, "SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 1", &[])?;
+            let row = qr.rows.first()?;
+            let idx = row.first().and_then(sqlite::cell_i64)?;
+            let data = row.get(1).and_then(sqlite::cell_bytes)?;
+            let parsed = parse_gen_metadata(idx, &data);
+            Some((
+                parsed.model.unwrap_or_default(),
+                parsed.reasoning.unwrap_or_default(),
+            ))
+        })
+        .unwrap_or_default();
+    let norm_db_model = strip_gemini_deployment_suffix(&db_model);
+
+    let mut new_last = last_done;
+    let mut items = Vec::new();
+    for (line_idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(row) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let kind = row.get("type").and_then(Value::as_str).unwrap_or("");
+        let source = row.get("source").and_then(Value::as_str).unwrap_or("");
+        if !kind.contains("PLANNER_RESPONSE") && source != "assistant" {
+            continue;
+        }
+        let uncached = row.get("input_tokens").and_then(Value::as_i64).unwrap_or(0).max(0);
+        let cache_read = row.get("cache_read_tokens").and_then(Value::as_i64).unwrap_or(0).max(0);
+        let output = row.get("output_tokens").and_then(Value::as_i64).unwrap_or(0).max(0);
+        if uncached == 0 && cache_read == 0 && output == 0 {
+            continue;
+        }
+        let step_index = row
+            .get("step_index")
+            .and_then(Value::as_i64)
+            .unwrap_or((line_idx + 1) as i64);
+        if last_done >= 0 && step_index <= last_done {
+            continue;
+        }
+        if step_index > new_last {
+            new_last = step_index;
+        }
+        let row_model = row
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let (model_raw, model_norm, row_reasoning) = match row_model {
+            Some(m) => split_transcript_model_and_reasoning(&m),
+            None => (db_model.clone(), norm_db_model.clone(), None),
+        };
+        let reasoning = row_reasoning
+            .or_else(|| transcript_row_explicit_reasoning(&row))
+            .or_else(|| (!db_reasoning.is_empty()).then(|| db_reasoning.clone()))
+            .unwrap_or_default();
+        let ts = row
+            .get("created_at")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339_ms);
+
+        items.push(build_record(
+            root,
+            conv_id,
+            summary,
+            db_path,
+            Some(transcript_path),
+            detected_email,
+            now_ms,
+            ExtractedStep {
+                step_index,
+                model_raw,
+                model_norm,
+                reasoning,
+                began_ms: ts,
+                first_ms: None,
+                ended_ms: ts,
+                uncached_input: uncached,
+                output,
+                cache_write: 0,
+                cache_read,
+                response_id: String::new(),
+            },
+        ));
+    }
+
+    (
+        items,
+        Some(FileUpdate {
+            file_path: transcript_path.to_string(),
+            mtime_ms: stat.mtime_ms,
+            size_bytes: stat.size_bytes,
+            last_step_idx: new_last,
+        }),
+    )
+}
+
+fn db_unchanged(db_path: &str, prev: Option<&FileState>, force_rescan: bool) -> bool {
+    if force_rescan {
+        return false;
+    }
+    let Some(prev) = prev else {
+        return false;
+    };
+    let Ok(stat) = fs::stat(db_path) else {
+        return true;
+    };
+    !stat.exists
+        || !stat.is_file
+        || (prev.mtime_ms == stat.fingerprint_mtime_ms
+            && prev.size_bytes == stat.fingerprint_size_bytes)
+}
+
+fn plain_unchanged(path: &str, prev: Option<&FileState>, force_rescan: bool) -> bool {
+    if force_rescan {
+        return false;
+    }
+    let Some(prev) = prev else {
+        return false;
+    };
+    let Ok(stat) = fs::stat(path) else {
+        return true;
+    };
+    !stat.exists || !stat.is_file || (prev.mtime_ms == stat.mtime_ms && prev.size_bytes == stat.size_bytes)
+}
+
+fn lookup_file_state<'a>(
+    file_states: &'a HashMap<String, FileState>,
+    path: &str,
+) -> Option<&'a FileState> {
+    if let Some(found) = file_states.get(path) {
+        return Some(found);
+    }
+    if let Some(stripped) = path.strip_prefix(r"\\?\") {
+        if let Some(found) = file_states.get(stripped) {
+            return Some(found);
+        }
+    } else {
+        let prefixed = format!(r"\\?\{path}");
+        if let Some(found) = file_states.get(&prefixed) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub fn scan(input: ScanInput) -> ScanOutput {
+    let mut output = ScanOutput::default();
+    let mut parsed_files = 0usize;
+    let now_ms = if input.now_ms > 0 {
+        input.now_ms
+    } else {
+        agent2api_collector_sdk::now_ms()
+    };
+
+    for root in input.roots.into_iter().filter(|r| r.exists) {
+        let base_path = normalize_root_path(&root.path);
+        let mut summaries_cache: Option<HashMap<String, ConversationSummaryMeta>> = None;
+        let mut detected_email_cache: Option<Option<String>> = None;
+        let mut handled_convs = HashSet::new();
+
+        let conv_dir = join_path(&base_path, "conversations");
+        if let Ok(mut entries) = fs::list_dir(&conv_dir, false, Some("db")) {
+            entries.sort_by(|a, b| a.path.cmp(&b.path));
+            for entry in entries {
+                if !entry.is_file {
+                    continue;
+                }
+                let conv_id = file_stem(&entry.path).to_string();
+                if conv_id.is_empty() {
+                    continue;
+                }
+                handled_convs.insert(conv_id.clone());
+                let prev = lookup_file_state(&input.file_states, &entry.path);
+                // 已有有效水位且 `.db`（含 `-wal`）未变化时直接跳过，避免对数百个历史目录重复 `fs::stat` 和查摘要库。
+                if !input.force_rescan
+                    && prev.is_some_and(|p| p.last_step_idx >= 0)
+                    && db_unchanged(&entry.path, prev, false)
+                {
+                    continue;
+                }
+                let budget_reached = !output.file_updates.is_empty()
+                    && (parsed_files >= BATCH_MAX_PARSED_FILES
+                        || output.items.len() >= BATCH_MAX_RECORDS);
+                if budget_reached {
+                    if db_unchanged(&entry.path, prev, input.force_rescan) {
+                        continue;
+                    }
+                    output.has_more = true;
+                    return output;
+                }
+
+                let summaries =
+                    summaries_cache.get_or_insert_with(|| load_conversation_summaries(&base_path));
+                let detected_email = detected_email_cache
+                    .get_or_insert_with(|| detect_root_email(&root, &input.auxiliary_roots))
+                    .as_deref();
+                let summary = summaries.get(&conv_id);
+                let transcript = find_transcript_path(&base_path, &conv_id);
+
+                let (mut items, file_update, saw_usage_in_db, did_parse) = scan_conversation_db(
+                    &root,
+                    &entry.path,
+                    &conv_id,
+                    summary,
+                    transcript.as_deref(),
+                    detected_email,
+                    prev,
+                    input.force_rescan,
+                    now_ms,
+                );
+                if did_parse {
+                    parsed_files += 1;
+                }
+                output.items.append(&mut items);
+                if let Some(upd) = file_update {
+                    output.file_updates.push(upd);
+                }
+
+                if !saw_usage_in_db {
+                    if let Some(tp) = transcript.as_deref() {
+                        let tp_prev = lookup_file_state(&input.file_states, tp);
+                        let (mut t_items, t_update) = scan_transcript_fallback(
+                            &root,
+                            &conv_id,
+                            summary,
+                            Some(&entry.path),
+                            tp,
+                            detected_email,
+                            tp_prev,
+                            input.force_rescan,
+                            now_ms,
+                        );
+                        output.items.append(&mut t_items);
+                        if let Some(upd) = t_update {
+                            output.file_updates.push(upd);
+                        }
+                    }
+                }
+            }
+        }
+
+        let brain_dir = join_path(&base_path, "brain");
+        if let Ok(mut entries) = fs::list_dir(&brain_dir, false, None) {
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
+            for entry in entries {
+                if !entry.is_dir {
+                    continue;
+                }
+                let conv_id = entry.name;
+                if conv_id.is_empty() || handled_convs.contains(&conv_id) {
+                    continue;
+                }
+                let Some(tp) = find_transcript_path(&base_path, &conv_id) else {
+                    continue;
+                };
+                let tp_prev = lookup_file_state(&input.file_states, &tp);
+                if plain_unchanged(&tp, tp_prev, input.force_rescan) {
+                    continue;
+                }
+                let budget_reached = !output.file_updates.is_empty()
+                    && (parsed_files >= BATCH_MAX_PARSED_FILES
+                        || output.items.len() >= BATCH_MAX_RECORDS);
+                if budget_reached {
+                    output.has_more = true;
+                    return output;
+                }
+                let summaries =
+                    summaries_cache.get_or_insert_with(|| load_conversation_summaries(&base_path));
+                let detected_email = detected_email_cache
+                    .get_or_insert_with(|| detect_root_email(&root, &input.auxiliary_roots))
+                    .as_deref();
+                let summary = summaries.get(&conv_id);
+                let (mut t_items, t_update) = scan_transcript_fallback(
+                    &root,
+                    &conv_id,
+                    summary,
+                    None,
+                    &tp,
+                    detected_email,
+                    tp_prev,
+                    input.force_rescan,
+                    now_ms,
+                );
+                output.items.append(&mut t_items);
+                if let Some(upd) = t_update {
+                    parsed_files += 1;
+                    output.file_updates.push(upd);
+                }
+            }
+        }
+    }
+
+    output
+}

@@ -1,0 +1,28 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "env_or_home",
+      "env": "CLAUDE_CONFIG_DIR",
+      "fallbackRel": ".claude",
+      "rel": "",
+      "kind": "cli",
+      "label": "Claude Code",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".config/claude",
+      "kind": "cli_xdg",
+      "label": "Claude Code (XDG)",
+      "wsl": true
+    }
+  ],
+  "memory_mib": 128
+}

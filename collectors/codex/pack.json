@@ -1,0 +1,20 @@
+{
+  "id": "agent2api-collector-codex",
+  "name": "Codex",
+  "description": "自动读取本机与 WSL 中 Codex（CLI、IDE 扩展与桌面版）的会话用量记录，支持缓存与思考 Token 统计及按需原文预览。",
+  "version": "0.1.0",
+  "category": "local_collector",
+  "protocol": 1,
+  "collector": {
+    "id": "codex",
+    "name": "Codex",
+    "defaultEnabled": true,
+    "pathHint": "例如：C:\\Users\\你的名字\\.codex",
+    "pathNote": "支持填 Codex 数据根目录（.codex）或其中的 sessions / archived_sessions 子目录"
+  },
+  "entry": {
+    "wasm32-unknown-unknown": "codex.wasm"
+  },
+  "icons": "assets",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2LocalCollectors"
+}

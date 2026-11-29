@@ -1,0 +1,21 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "env_or_home",
+      "env": "CODEX_HOME",
+      "fallbackRel": ".codex",
+      "rel": "",
+      "kind": "cli",
+      "label": "Codex",
+      "wsl": true
+    }
+  ],
+  "memory_mib": 128
+}

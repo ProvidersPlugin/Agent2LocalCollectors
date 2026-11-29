@@ -1,0 +1,20 @@
+{
+  "id": "agent2api-collector-claude-code",
+  "name": "Claude Code",
+  "description": "自动读取本机与 WSL 中 Claude Code 的会话历史用量（含子代理与缓存读写统计），支持按需实时预览对话内容。",
+  "version": "0.1.0",
+  "category": "local_collector",
+  "protocol": 1,
+  "collector": {
+    "id": "claude-code",
+    "name": "Claude Code",
+    "defaultEnabled": true,
+    "pathHint": "例如：C:\\Users\\你的名字\\.claude",
+    "pathNote": "支持填 Claude Code 配置根目录（.claude）或其中的 projects 子目录"
+  },
+  "entry": {
+    "wasm32-unknown-unknown": "claude_code.wasm"
+  },
+  "icons": "assets",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2LocalCollectors"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "agent2api-collector-antigravity",
+  "name": "Antigravity",
+  "description": "自动读取 Antigravity 桌面版、Insiders、agy CLI、T3 Code 与 WSL 中的历史对话用量，支持按需实时预览对话内容。",
+  "version": "0.1.0",
+  "category": "local_collector",
+  "protocol": 1,
+  "collector": {
+    "id": "antigravity",
+    "name": "Antigravity",
+    "defaultEnabled": true,
+    "pathHint": "例如：C:\\Users\\你的名字\\.gemini\\antigravity",
+    "pathNote": "支持填 Antigravity 数据根目录或其中的 conversations / brain 子目录"
+  },
+  "entry": {
+    "wasm32-unknown-unknown": "antigravity.wasm"
+  },
+  "icons": "assets",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2LocalCollectors"
+}

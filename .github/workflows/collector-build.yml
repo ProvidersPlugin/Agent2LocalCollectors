@@ -1,0 +1,79 @@
+name: release-collector
+
+on:
+  push:
+    tags:
+      - 'collector-*-v*'
+  workflow_dispatch:
+    inputs:
+      collector:
+        description: 'collectors/ 下的本机采集插件目录'
+        required: true
+        default: antigravity
+        type: string
+      version:
+        description: '插件版本号；对应的 collector-<id>-v<version> tag 必须已存在'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collector-dispatch-${{ github.ref }}-${{ inputs.collector }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 解析本机采集插件版本
+        id: meta
+        shell: bash
+        env:
+          INPUT_COLLECTOR: ${{ inputs.collector }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            REF="$GITHUB_REF_NAME"
+          else
+            REF="collector-$INPUT_COLLECTOR-v$INPUT_VERSION"
+          fi
+          if [[ ! "$REF" =~ ^collector-([a-z][a-z0-9-]*)-v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$ ]]; then
+            printf '%s\n' '::error::本机采集插件 tag 必须为 collector-<id>-v<version>'
+            exit 1
+          fi
+          COLLECTOR="${BASH_REMATCH[1]}"
+          VERSION="${BASH_REMATCH[2]}"
+          printf 'ref=%s\ncollector=%s\nversion=%s\n' "$REF" "$COLLECTOR" "$VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.meta.outputs.ref }}
+          persist-credentials: false
+
+      - name: 核对清单与目录一致性
+        id: source
+        shell: bash
+        env:
+          COLLECTOR: ${{ steps.meta.outputs.collector }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/build.mjs --check-only "$COLLECTOR"
+          ACTUAL_VER=$(node -e "const m=JSON.parse(require('fs').readFileSync('collectors/$COLLECTOR/pack.json','utf8')); console.log(m.version)")
+          if [[ "$ACTUAL_VER" != "$VERSION" ]]; then
+            printf '%s\n' "::error::pack.json 版本 ($ACTUAL_VER) 与 tag 版本 ($VERSION) 不一致"
+            exit 1
+          fi
+          SHA=$(git rev-parse HEAD)
+          printf 'sha=%s\n' "$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: 派发本机采集插件构建
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.BUILDER_DISPATCH_TOKEN }}
+          repository: Agent2Builder/agent2api-providers-releases
+          event-type: collector-release
+          client-payload: '{"ref":"${{ steps.meta.outputs.ref }}","sha":"${{ steps.source.outputs.sha }}","collector":"${{ steps.meta.outputs.collector }}","version":"${{ steps.meta.outputs.version }}"}'

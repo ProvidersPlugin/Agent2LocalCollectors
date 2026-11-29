@@ -1,0 +1,82 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "collector.sqlite.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "home",
+      "rel": ".gemini/antigravity",
+      "kind": "desktop",
+      "label": "Antigravity 桌面版",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".gemini/antigravity-insiders",
+      "kind": "insiders",
+      "label": "Antigravity Insiders",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".gemini/antigravity-cli",
+      "kind": "cli",
+      "label": "Antigravity CLI (agy)",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "T3CODE_HOME",
+      "fallbackRel": ".t3",
+      "rel": "userdata/providers/antigravity/*/antigravity-acp",
+      "kind": "t3_acp",
+      "label": "T3 Code ACP"
+    },
+    {
+      "base": "env_or_home",
+      "env": "T3CODE_HOME",
+      "fallbackRel": ".t3",
+      "rel": "dev/providers/antigravity/*/antigravity-acp",
+      "kind": "t3_acp",
+      "label": "T3 Code ACP"
+    },
+    {
+      "base": "app_config",
+      "rel": "Antigravity",
+      "kind": "account_state_desktop",
+      "label": "Antigravity 登录状态",
+      "wsl": true,
+      "auxiliary": true
+    },
+    {
+      "base": "app_config",
+      "rel": "antigravity",
+      "kind": "account_state_desktop",
+      "label": "Antigravity 登录状态",
+      "wsl": true,
+      "auxiliary": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Antigravity - Insiders",
+      "kind": "account_state_insiders",
+      "label": "Antigravity Insiders 登录状态",
+      "wsl": true,
+      "auxiliary": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Antigravity Insiders",
+      "kind": "account_state_insiders",
+      "label": "Antigravity Insiders 登录状态",
+      "wsl": true,
+      "auxiliary": true
+    }
+  ],
+  "memory_mib": 128
+}
