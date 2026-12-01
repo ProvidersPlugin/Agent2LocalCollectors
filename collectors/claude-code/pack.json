@@ -2,7 +2,7 @@
   "id": "agent2api-collector-claude-code",
   "name": "Claude Code",
   "description": "自动读取本机与 WSL 中 Claude Code 的会话历史用量（含子代理与缓存读写统计），支持按需实时预览对话内容。",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.1",
   "category": "local_collector",
   "protocol": 1,
   "collector": {
