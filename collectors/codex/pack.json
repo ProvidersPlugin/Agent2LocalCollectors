@@ -2,7 +2,7 @@
   "id": "agent2api-collector-codex",
   "name": "Codex",
   "description": "自动读取本机与 WSL 中 Codex（CLI、IDE 扩展与桌面版）的会话用量记录，支持缓存与思考 Token 统计及按需原文预览。",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.1",
   "category": "local_collector",
   "protocol": 1,
   "collector": {

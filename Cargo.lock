@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agent2api-collector-codex"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "agent2api-collector-sdk",
  "serde_json",
