@@ -2,7 +2,7 @@
   "id": "agent2api-collector-antigravity",
   "name": "Antigravity",
   "description": "自动读取 Antigravity 桌面版、Insiders、agy CLI、T3 Code 与 WSL 中的历史对话用量，支持按需实时预览对话内容。",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.1",
   "category": "local_collector",
   "protocol": 1,
   "collector": {
