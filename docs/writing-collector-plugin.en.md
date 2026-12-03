@@ -114,9 +114,20 @@ node scripts/build.mjs <slug>          # Build dist/{id}-{version}-wasm32-unknow
 
 Install the generated `.zip` locally via Agent2API → **Plugins → More actions → Install from file** to review the declared `allowed_roots` permission summary and verify incremental scans.
 
+### Third-Party Distribution
+
+- **GitHub Topic Auto-Discovery**: Keep `pack.json` (`"category": "local_collector"`, `protocol: 1`) and `wasm.json` (`abi: 1`, zero `origins`, only read-only caps, non-empty `allowed_roots`) at the repo root, publish a formal GitHub Release attaching `*-wasm32-unknown-unknown.zip` (≤ 16 MiB, ≤ 128 entries), and add topic **`agent2api-plugin`**.
+- **Direct GitHub Install & Custom Plugin Source**: Users can install from `owner/repo` directly or subscribe via a `schemaVersion: 2` HTTPS catalog JSON (see [Plugin Development Overview](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md)).
+
 ---
 
 ## 5. Protocol Changelog
+
+### After `3.6.2-beta.2`: Unified Third-Party Distribution Support
+
+- **What changed**: Local usage collectors (`local_collector`) are now supported across `#agent2api-plugin` auto-discovery, direct GitHub installation, and `schemaVersion: 2` custom plugin sources, enforcing zero-network, read-only capability caps, `allowed_roots`, and two-step user confirmation.
+- **Effective from**: First Agent2API release after `3.6.2-beta.2` and unified community catalog (`community-plugins.json`).
+- **Compatibility & migration**: Fully backward-compatible (`protocol: 1`, `abi: 1` unchanged). Existing collector repos keeping `pack.json` and `wasm.json` at the repo root only need a formal ZIP Release and topic `agent2api-plugin` (or a `schemaVersion: 2` catalog entry).
 
 ### 2026-11: Optional `ScanRecord.protocol` Field
 

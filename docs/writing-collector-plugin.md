@@ -232,9 +232,21 @@ node scripts/build.mjs
 
 打开 Agent2API → **插件 → 更多操作 → 从文件安装**（或在 **本机直连采集** 页面导入），选择打包好的 `.zip`。安装确认弹窗会明确列出 `allowed_roots` 与「零网络 / 只读」权限摘要，确认安装后即可在采集页面触发扫描验证结果。
 
+### 第三方独立发布与社区收录
+
+1. **GitHub Topic 自动收录（推荐）**：将 `pack.json`（含 `"category": "local_collector"`、`protocol: 1`）与 `wasm.json`（`abi: 1`、不含网络能力、`allowed_roots` 非空）放在公开仓库根目录，发布正式 GitHub Release 并上传 `*-wasm32-unknown-unknown.zip`（≤ 16 MiB、≤ 128 个文件），再添加 GitHub Topic **`agent2api-plugin`**。
+2. **GitHub 仓库直装**：用户可在安装窗口直接填写 `owner/repo` 或仓库地址，查看预设读取目录和离线只读能力后确认安装。
+3. **自建自定义插件源（`schemaVersion: 2`）**：可在公网 HTTPS JSON 清单中发布 `"category": "local_collector"` 条目，格式见[主仓库插件开发总览](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md)。
+
 ---
 
 ## 6. 协议变更记录
+
+### 2026-12（3.6.2-beta.2 之后）：开放本机采集插件三方收录与自定义源
+
+- **变更内容**：`#agent2api-plugin` 社区自动收录、GitHub 仓库直装与 `schemaVersion: 2` 自定义插件源全面开放 `local_collector` 插件；巡检器与客户端严格校验零 `origins`、仅允许 4 项离线只读能力以及非空 `allowed_roots`，并在安装/权限扩权前弹出确认预览。
+- **生效版本**：主程序 `3.6.2-beta.2` 之后的发布版本及同步更新后的社区巡检服务。
+- **兼容性与迁移**：完全向后兼容（`protocol: 1`、`abi: 1` 均不变），已有插件无需修改代码；若需开启第三方分发，保证根目录 `pack.json` / `wasm.json` 规范完整并发布 `*-wasm32-unknown-unknown.zip` 正式 Release、添加 `agent2api-plugin` Topic 即可。
 
 ### 2026-11：`ScanRecord` 新增可选 `protocol` 字段
 
