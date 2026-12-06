@@ -1,0 +1,62 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "env_or_home",
+      "env": "KIMI_CODE_HOME",
+      "fallbackRel": ".kimi-code",
+      "rel": "",
+      "kind": "kimi_code",
+      "label": "Kimi Code CLI",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "KIMI_SHARE_DIR",
+      "fallbackRel": ".kimi",
+      "rel": "",
+      "kind": "cli",
+      "label": "Kimi CLI",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "KIMI_HOME",
+      "fallbackRel": ".kimi",
+      "rel": "",
+      "kind": "cli_home",
+      "label": "Kimi CLI",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "KIMI_DATA_DIR",
+      "fallbackRel": ".kimi-code",
+      "rel": "",
+      "kind": "kimi_data",
+      "label": "Kimi Code CLI",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".kimi-code",
+      "kind": "kimi_code",
+      "label": "Kimi Code CLI",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".kimi",
+      "kind": "cli",
+      "label": "Kimi CLI",
+      "wsl": true
+    }
+  ],
+  "memory_mib": 128
+}

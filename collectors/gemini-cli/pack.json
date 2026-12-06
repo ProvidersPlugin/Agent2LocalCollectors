@@ -1,0 +1,20 @@
+{
+  "id": "agent2api-collector-gemini-cli",
+  "name": "Gemini CLI",
+  "description": "离线只读采集本机与 WSL 中 Gemini CLI 的对话 Token 用量（含缓存与思考 Token 统计），支持按需实时预览对话原文。",
+  "version": "0.1.0",
+  "category": "local_collector",
+  "protocol": 1,
+  "collector": {
+    "id": "gemini-cli",
+    "name": "Gemini CLI",
+    "defaultEnabled": true,
+    "pathHint": "例如：C:\\Users\\你的名字\\.gemini",
+    "pathNote": "支持填 Gemini CLI 配置根目录（.gemini）、tmp 目录或任意项目的 chats 子目录"
+  },
+  "entry": {
+    "wasm32-unknown-unknown": "gemini_cli.wasm"
+  },
+  "icons": "assets",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2LocalCollectors"
+}

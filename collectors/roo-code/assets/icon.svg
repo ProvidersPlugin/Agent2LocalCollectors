@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="roo-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B2FBF"/>
+      <stop offset="52%" stop-color="#5B3CF5"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="roo-accent" x1="18" y1="14" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCEBFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#roo-bg)"/>
+  <path
+    d="M15 47.5C21.5 46.8 26.8 43.2 29.8 37.8L35.4 28.4L39.2 15.8C39.6 14.5 41.2 14.2 42 15.2L44.2 18.2L48.6 15.8C49.7 15.2 50.9 16.3 50.3 17.5L47.3 23.4L51.4 25.1C52.6 25.6 52.8 27.2 51.8 28.1L47.6 31.6C45.9 33 43.5 33.2 41.6 32L39.6 30.8L36.5 36.4L44.4 38.4C45.8 38.8 46.4 40.4 45.6 41.6L42.8 45.6H49.2C50.4 45.6 51.3 46.5 51.3 47.7C51.3 48.9 50.4 49.8 49.2 49.8H37.4C35.8 49.8 34.8 48.1 35.6 46.7L38.9 41.2L32.8 39.8C29.4 45.5 23.4 49.5 15.4 50.2C14.1 50.3 13.7 47.7 15 47.5Z"
+    fill="url(#roo-accent)"
+  />
+  <circle cx="44.8" cy="24.5" r="1.7" fill="#3B2FBF"/>
+</svg>

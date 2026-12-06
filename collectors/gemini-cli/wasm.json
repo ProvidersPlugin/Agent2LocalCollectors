@@ -1,0 +1,46 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "env_or_home",
+      "env": "GEMINI_CLI_HOME",
+      "fallbackRel": "",
+      "rel": ".gemini",
+      "kind": "cli",
+      "label": "Gemini CLI",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".gemini",
+      "kind": "cli",
+      "label": "Gemini CLI",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "GEMINI_CONFIG_DIR",
+      "fallbackRel": ".gemini",
+      "rel": "",
+      "kind": "cli_config",
+      "label": "Gemini CLI (自定义配置)",
+      "wsl": false
+    },
+    {
+      "base": "env_or_home",
+      "env": "GEMINI_DATA_DIR",
+      "fallbackRel": ".gemini",
+      "rel": "",
+      "kind": "cli_data",
+      "label": "Gemini CLI (自定义数据)",
+      "wsl": false
+    }
+  ],
+  "memory_mib": 128
+}

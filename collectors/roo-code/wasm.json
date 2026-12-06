@@ -1,0 +1,168 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "app_config",
+      "rel": "Code/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "vscode",
+      "label": "VS Code · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Code - Insiders/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "vscode_insiders",
+      "label": "VS Code Insiders · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Cursor/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "cursor",
+      "label": "Cursor · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Windsurf/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "windsurf",
+      "label": "Windsurf · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "VSCodium/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "vscodium",
+      "label": "VSCodium · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Trae/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "trae",
+      "label": "Trae · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Trae CN/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "trae_cn",
+      "label": "Trae CN · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Antigravity/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "antigravity",
+      "label": "Antigravity · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Kiro/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "kiro",
+      "label": "Kiro · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".vscode-server/data/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "vscode_server",
+      "label": "VS Code Server · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".vscode-server-insiders/data/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "vscode_server_insiders",
+      "label": "VS Code Insiders Server · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".cursor-server/data/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "cursor_server",
+      "label": "Cursor Server · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".windsurf-server/data/User/globalStorage/rooveterinaryinc.roo-cline",
+      "kind": "windsurf_server",
+      "label": "Windsurf Server · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Code/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "vscode",
+      "label": "VS Code · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Code - Insiders/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "vscode_insiders",
+      "label": "VS Code Insiders · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Cursor/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "cursor",
+      "label": "Cursor · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Windsurf/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "windsurf",
+      "label": "Windsurf · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "VSCodium/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "vscodium",
+      "label": "VSCodium · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Trae/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "trae",
+      "label": "Trae · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".vscode-server/data/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "vscode_server",
+      "label": "VS Code Server · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".cursor-server/data/User/globalStorage/RooVeterinaryInc.roo-cline",
+      "kind": "cursor_server",
+      "label": "Cursor Server · Roo Code",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "ROO_CODE_HOME",
+      "fallbackRel": ".roo",
+      "rel": "",
+      "kind": "cli",
+      "label": "Roo Code CLI",
+      "wsl": true
+    }
+  ],
+  "memory_mib": 128
+}

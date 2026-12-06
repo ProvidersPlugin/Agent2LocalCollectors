@@ -5,6 +5,11 @@ members = [
     "collectors/antigravity",
     "collectors/claude-code",
     "collectors/codex",
+    "collectors/opencode",
+    "collectors/gemini-cli",
+    "collectors/cline",
+    "collectors/roo-code",
+    "collectors/kimi-cli",
 ]
 
 [profile.release]

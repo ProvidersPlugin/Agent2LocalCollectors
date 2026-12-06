@@ -1,0 +1,43 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "collector.sqlite.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "env_or_home",
+      "env": "XDG_DATA_HOME",
+      "fallbackRel": ".local/share",
+      "rel": "opencode",
+      "kind": "cli",
+      "label": "OpenCode",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".local/share/opencode",
+      "kind": "cli_default",
+      "label": "OpenCode",
+      "wsl": false
+    },
+    {
+      "base": "local_app_data",
+      "rel": "opencode",
+      "kind": "local_data",
+      "label": "OpenCode",
+      "wsl": false
+    },
+    {
+      "base": "app_data",
+      "rel": "opencode",
+      "kind": "app_data",
+      "label": "OpenCode",
+      "wsl": false
+    }
+  ],
+  "memory_mib": 128
+}

@@ -1,0 +1,20 @@
+{
+  "id": "agent2api-collector-opencode",
+  "name": "OpenCode",
+  "description": "自动读取本机与 WSL 中 OpenCode 的历史对话用量（兼容 SQLite 数据库与旧版 JSON 存储，含缓存与思考 Token 统计），支持按需实时预览对话内容。",
+  "version": "0.1.0",
+  "category": "local_collector",
+  "protocol": 1,
+  "collector": {
+    "id": "opencode",
+    "name": "OpenCode",
+    "defaultEnabled": true,
+    "pathHint": "例如：~/.local/share/opencode 或 C:\\Users\\你的名字\\.local\\share\\opencode",
+    "pathNote": "支持填 OpenCode 数据根目录（含 opencode.db 或 storage/）或其 storage 子目录"
+  },
+  "entry": {
+    "wasm32-unknown-unknown": "opencode.wasm"
+  },
+  "icons": "assets",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2LocalCollectors"
+}

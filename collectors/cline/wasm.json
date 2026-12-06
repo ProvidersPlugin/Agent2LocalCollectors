@@ -1,0 +1,121 @@
+{
+  "abi": 1,
+  "verified": true,
+  "requires": [
+    "collector.fs.v1",
+    "clock.v1",
+    "runtime.platform.v1"
+  ],
+  "allowed_roots": [
+    {
+      "base": "app_config",
+      "rel": "Code/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "vscode",
+      "label": "VS Code · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Code - Insiders/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "vscode_insiders",
+      "label": "VS Code Insiders · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Cursor/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "cursor",
+      "label": "Cursor · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Windsurf/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "windsurf",
+      "label": "Windsurf · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "VSCodium/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "vscodium",
+      "label": "VSCodium · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Trae/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "trae",
+      "label": "Trae · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Trae CN/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "trae_cn",
+      "label": "Trae CN · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Antigravity/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "antigravity",
+      "label": "Antigravity · Cline",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Kiro/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "kiro",
+      "label": "Kiro · Cline",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".vscode-server/data/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "vscode_server",
+      "label": "VS Code Server · Cline",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".vscode-server-insiders/data/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "vscode_server_insiders",
+      "label": "VS Code Insiders Server · Cline",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".cursor-server/data/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "cursor_server",
+      "label": "Cursor Server · Cline",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".windsurf-server/data/User/globalStorage/saoudrizwan.claude-dev",
+      "kind": "windsurf_server",
+      "label": "Windsurf Server · Cline",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "CLINE_DIR",
+      "fallbackRel": ".cline",
+      "rel": "",
+      "kind": "cli",
+      "label": "Cline CLI",
+      "wsl": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "CLINE_DATA_DIR",
+      "fallbackRel": ".cline",
+      "rel": "",
+      "kind": "cli_data",
+      "label": "Cline CLI Data",
+      "wsl": true
+    }
+  ],
+  "memory_mib": 128
+}

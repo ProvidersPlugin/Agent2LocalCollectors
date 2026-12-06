@@ -11,6 +11,11 @@
 | **Antigravity** | `agent2api-collector-antigravity` | 桌面版、Insiders、`agy` CLI、T3 Code ACP、WSL | 支持 |
 | **Claude Code** | `agent2api-collector-claude-code` | `~/.claude`、`$CLAUDE_CONFIG_DIR`、`~/.config/claude`、WSL | 支持 |
 | **Codex** | `agent2api-collector-codex` | `~/.codex`、`$CODEX_HOME`（CLI、插件与桌面版）、WSL | 支持 |
+| **Cline** | `agent2api-collector-cline` | VS Code / Cursor / Windsurf / VSCodium / Trae / Antigravity / Kiro（`saoudrizwan.claude-dev`）、`~/.cline` CLI、Remote / WSL | 支持 |
+| **Gemini CLI** | `agent2api-collector-gemini-cli` | `~/.gemini`、`$GEMINI_CLI_HOME`、`$GEMINI_CONFIG_DIR`、`$GEMINI_DATA_DIR`（JSON 与 JSONL）、WSL | 支持 |
+| **Kimi CLI** | `agent2api-collector-kimi-cli` | `~/.kimi-code`、`~/.kimi`、`$KIMI_CODE_HOME`、`$KIMI_SHARE_DIR`、`$KIMI_HOME`、`$KIMI_DATA_DIR`、WSL | 支持 |
+| **OpenCode** | `agent2api-collector-opencode` | `$XDG_DATA_HOME/opencode`、`~/.local/share/opencode`、AppData（SQLite 与旧版 JSON）、WSL | 支持 |
+| **Roo Code** | `agent2api-collector-roo-code` | VS Code / Cursor / Windsurf / VSCodium / Trae / Antigravity / Kiro（`rooveterinaryinc.roo-cline`）、`~/.roo`、Remote / WSL | 支持 |
 
 ## 安全边界
 

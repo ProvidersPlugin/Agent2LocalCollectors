@@ -1,0 +1,20 @@
+{
+  "id": "agent2api-collector-cline",
+  "name": "Cline",
+  "description": "离线只读采集本机与 WSL 各编辑器（VS Code、Cursor、Windsurf、VSCodium、Trae 等）及 Cline CLI 的任务 Token 与缓存用量，支持按需实时预览对话原文。",
+  "version": "0.1.0",
+  "category": "local_collector",
+  "protocol": 1,
+  "collector": {
+    "id": "cline",
+    "name": "Cline",
+    "defaultEnabled": true,
+    "pathHint": "例如：C:\\Users\\你的名字\\AppData\\Roaming\\Code\\User\\globalStorage\\saoudrizwan.claude-dev",
+    "pathNote": "支持填写扩展存储目录（saoudrizwan.claude-dev）、Cline CLI 目录（.cline）或其 tasks 子目录"
+  },
+  "entry": {
+    "wasm32-unknown-unknown": "cline.wasm"
+  },
+  "icons": "assets",
+  "homepage": "https://github.com/ProvidersPlugin/Agent2LocalCollectors"
+}
