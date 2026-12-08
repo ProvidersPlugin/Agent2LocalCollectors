@@ -28,8 +28,30 @@ pub fn fallback_account_label(kind: &str) -> &'static str {
         "insiders" => "Insiders",
         "cli" => "CLI (agy)",
         "t3_acp" => "T3 Code ACP",
+        "orca_acp" => "Orca Antigravity",
         "wsl" => "WSL 目录",
         _ => "本机直连",
+    }
+}
+
+fn aux_kind_for_root(kind: &str, path: &str) -> Option<&'static str> {
+    match kind {
+        "desktop" => Some("account_state_desktop"),
+        "insiders" => Some("account_state_insiders"),
+        "custom" | "wsl" => {
+            let lower = path.to_ascii_lowercase();
+            if lower.contains("cli")
+                || lower.contains("agy-sessions")
+                || lower.contains("antigravity-acp")
+            {
+                None
+            } else if lower.contains("insiders") {
+                Some("account_state_insiders")
+            } else {
+                Some("account_state_desktop")
+            }
+        }
+        _ => None,
     }
 }
 
@@ -41,21 +63,7 @@ pub fn detect_root_email(root: &DiscoveredRoot, auxiliary_roots: &[DiscoveredRoo
         candidates.push((mtime_ms, PRIO_OAUTH_TOKEN, email));
     }
 
-    let wanted_kind = match root.kind.as_str() {
-        "desktop" => Some("account_state_desktop"),
-        "insiders" => Some("account_state_insiders"),
-        "custom" | "wsl" => {
-            let lower = root.path.to_ascii_lowercase();
-            if lower.contains("cli") {
-                None
-            } else if lower.contains("insiders") {
-                Some("account_state_insiders")
-            } else {
-                Some("account_state_desktop")
-            }
-        }
-        _ => None,
-    };
+    let wanted_kind = aux_kind_for_root(&root.kind, &root.path);
 
     if let Some(wanted_kind) = wanted_kind {
         let matched_aux = select_matching_aux_roots(root, auxiliary_roots, wanted_kind);
@@ -332,5 +340,26 @@ mod tests {
         );
         assert_eq!(a, b);
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn orca_acp_label_and_aux_isolation() {
+        assert_eq!(fallback_account_label("orca_acp"), "Orca Antigravity");
+        assert_eq!(
+            aux_kind_for_root("orca_acp", r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\abc"),
+            None
+        );
+        assert_eq!(
+            aux_kind_for_root("custom", r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\abc"),
+            None
+        );
+        assert_eq!(
+            aux_kind_for_root("wsl", r"\\wsl.localhost\Ubuntu\home\alice\.orca\agy-sessions\abc"),
+            None
+        );
+        assert_eq!(
+            aux_kind_for_root("custom", r"C:\Users\alice\.gemini\antigravity"),
+            Some("account_state_desktop")
+        );
     }
 }

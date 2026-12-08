@@ -8,7 +8,7 @@ Offline, read-only WebAssembly (`wasm32-unknown-unknown`) collector plugins for 
 
 | Collector | Package ID | Scope | Live Preview |
 |---|---|---|---|
-| **Antigravity** | `agent2api-collector-antigravity` | Desktop, Insiders, `agy` CLI, T3 Code ACP, WSL | Yes |
+| **Antigravity** | `agent2api-collector-antigravity` | Desktop, Insiders, `agy` CLI, T3 Code ACP, Orca (`agy-sessions`), WSL | Yes |
 | **Claude Code** | `agent2api-collector-claude-code` | `~/.claude` / `$CLAUDE_CONFIG_DIR` / `~/.config/claude` / WSL | Yes |
 | **Codex** | `agent2api-collector-codex` | `~/.codex` / `$CODEX_HOME` (CLI, IDE, Desktop) / WSL | Yes |
 | **Cline** | `agent2api-collector-cline` | VS Code / Cursor / Windsurf / VSCodium / Trae / Antigravity / Kiro (`saoudrizwan.claude-dev`), `~/.cline` CLI, Remote/WSL | Yes |

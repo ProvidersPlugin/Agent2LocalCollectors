@@ -47,6 +47,27 @@
     },
     {
       "base": "app_config",
+      "rel": "orca/agy-sessions",
+      "kind": "orca_acp",
+      "label": "Orca Antigravity",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Orca/agy-sessions",
+      "kind": "orca_acp",
+      "label": "Orca Antigravity",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".orca/agy-sessions",
+      "kind": "orca_acp",
+      "label": "Orca Antigravity",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
       "rel": "Antigravity",
       "kind": "account_state_desktop",
       "label": "Antigravity 登录状态",

@@ -8,7 +8,7 @@
 
 | 客户端 | 插件包 ID | 覆盖范围 | 按需预览对话原文 |
 |---|---|---|---|
-| **Antigravity** | `agent2api-collector-antigravity` | 桌面版、Insiders、`agy` CLI、T3 Code ACP、WSL | 支持 |
+| **Antigravity** | `agent2api-collector-antigravity` | 桌面版、Insiders、`agy` CLI、T3 Code ACP、Orca (`agy-sessions`)、WSL | 支持 |
 | **Claude Code** | `agent2api-collector-claude-code` | `~/.claude`、`$CLAUDE_CONFIG_DIR`、`~/.config/claude`、WSL | 支持 |
 | **Codex** | `agent2api-collector-codex` | `~/.codex`、`$CODEX_HOME`（CLI、插件与桌面版）、WSL | 支持 |
 | **Cline** | `agent2api-collector-cline` | VS Code / Cursor / Windsurf / VSCodium / Trae / Antigravity / Kiro（`saoudrizwan.claude-dev`）、`~/.cline` CLI、Remote / WSL | 支持 |
