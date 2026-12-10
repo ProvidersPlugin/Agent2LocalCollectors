@@ -234,7 +234,7 @@ node scripts/build.mjs
 
 ### 第三方独立发布与社区收录
 
-1. **GitHub Topic 自动收录（推荐）**：将 `pack.json`（含 `"category": "local_collector"`、`protocol: 1`）与 `wasm.json`（`abi: 1`、不含网络能力、`allowed_roots` 非空）放在公开仓库根目录，发布正式 GitHub Release 并上传 `*-wasm32-unknown-unknown.zip`（≤ 16 MiB、≤ 128 个文件），再添加 GitHub Topic **`agent2api-plugin`**。
+1. **GitHub Topic 自动收录（推荐）**：将 `pack.json`（含 `"category": "local_collector"`、`protocol: 1` 及必填 `"collector": { "id", "name" }`）与 `wasm.json`（`abi: 1`、不含网络能力、`allowed_roots` 非空）放在公开仓库根目录，发布正式 GitHub Release 并上传 `*-wasm32-unknown-unknown.zip`（≤ 16 MiB、≤ 128 个文件），再添加 GitHub Topic **`agent2api-plugin`**。
 2. **GitHub 仓库直装**：用户可在安装窗口直接填写 `owner/repo` 或仓库地址，查看预设读取目录和离线只读能力后确认安装。
 3. **自建自定义插件源（`schemaVersion: 2`）**：可在公网 HTTPS JSON 清单中发布 `"category": "local_collector"` 条目，格式见[主仓库插件开发总览](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md)。
 
