@@ -8,7 +8,8 @@ use agent2api_collector_sdk::{
 };
 use serde_json::Value;
 
-use crate::protobuf::{parse_gen_metadata, parse_step_metadata};
+use crate::gen_metadata::load_gen_metadata;
+use crate::protobuf::parse_step_metadata;
 use crate::scanner::{
     query_idx_blob_pages, split_transcript_model_and_reasoning, transcript_row_explicit_reasoning,
 };
@@ -82,15 +83,12 @@ pub fn backfill_reasoning(input: BackfillInput) -> BackfillOutput {
 fn load_db_reasonings(db_path: &str) -> Option<(HashMap<String, String>, HashMap<i64, String>)> {
     let mut gen_reasonings: HashMap<i64, String> = HashMap::new();
     let mut step_to_gen: HashMap<i64, i64> = HashMap::new();
-    if let Some(rows) = query_idx_blob_pages(db_path, "gen_metadata", "data") {
-        for (gen_idx, data) in rows {
-            let parsed = parse_gen_metadata(gen_idx, &data);
-            if parsed.model.is_some() || parsed.reasoning.is_some() {
-                gen_reasonings.insert(gen_idx, parsed.reasoning.unwrap_or_default());
-            }
-            for (step_idx, g_idx) in parsed.step_indices {
-                step_to_gen.insert(step_idx, g_idx);
-            }
+    for (gen_idx, parsed) in load_gen_metadata(db_path) {
+        if parsed.model.is_some() || parsed.reasoning.is_some() {
+            gen_reasonings.insert(gen_idx, parsed.reasoning.unwrap_or_default());
+        }
+        for (step_idx, g_idx) in parsed.step_indices {
+            step_to_gen.insert(step_idx, g_idx);
         }
     }
     if gen_reasonings.is_empty() {

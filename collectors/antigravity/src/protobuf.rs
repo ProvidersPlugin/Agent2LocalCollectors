@@ -29,7 +29,7 @@ enum WireValue<'a> {
     Other,
 }
 
-fn decode_varint(buf: &[u8]) -> Option<(u64, usize)> {
+pub(crate) fn decode_varint(buf: &[u8]) -> Option<(u64, usize)> {
     let mut val = 0u64;
     let mut shift = 0u32;
     for (idx, &byte) in buf.iter().take(10).enumerate() {
@@ -229,7 +229,7 @@ pub fn split_model_effort_suffix(raw: &str, allow_max: bool) -> (String, Option<
     (trimmed.to_string(), None)
 }
 
-fn parse_kv_entry(data: &[u8]) -> Option<(String, String)> {
+pub(crate) fn parse_kv_entry(data: &[u8]) -> Option<(String, String)> {
     let mut key = None;
     let mut val = None;
     for (field, value) in iter_fields(data) {
@@ -245,8 +245,147 @@ fn parse_kv_entry(data: &[u8]) -> Option<(String, String)> {
     Some((key?, val.unwrap_or_default()))
 }
 
+fn iter_fields_strict(mut buf: &[u8]) -> Option<Vec<(u32, WireValue<'_>)>> {
+    let mut out = Vec::new();
+    while !buf.is_empty() {
+        let (tag, consumed) = decode_varint(buf)?;
+        buf = &buf[consumed..];
+        let wire_type = (tag & 0x07) as u8;
+        let field_num = (tag >> 3) as u32;
+        if field_num == 0 || field_num > 1000 {
+            return None;
+        }
+        match wire_type {
+            0 => {
+                let (val, n) = decode_varint(buf)?;
+                buf = &buf[n..];
+                out.push((field_num, WireValue::Varint(val)));
+            }
+            1 => {
+                if buf.len() < 8 {
+                    return None;
+                }
+                buf = &buf[8..];
+                out.push((field_num, WireValue::Other));
+            }
+            2 => {
+                let (len_u64, n) = decode_varint(buf)?;
+                buf = &buf[n..];
+                let len = usize::try_from(len_u64).ok()?;
+                if buf.len() < len {
+                    return None;
+                }
+                let slice = &buf[..len];
+                buf = &buf[len..];
+                out.push((field_num, WireValue::Bytes(slice)));
+            }
+            5 => {
+                if buf.len() < 4 {
+                    return None;
+                }
+                buf = &buf[4..];
+                out.push((field_num, WireValue::Other));
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn is_clean_metadata_text(text: &str, max_len: usize) -> bool {
+    !text.is_empty()
+        && text.len() <= max_len
+        && !text.chars().any(|ch| ch.is_control())
+}
+
+fn parse_kv_entry_strict(data: &[u8]) -> Option<(String, String)> {
+    let fields = iter_fields_strict(data)?;
+    if fields.is_empty() {
+        return None;
+    }
+    let mut key = None;
+    let mut val = None;
+    for (field, value) in fields {
+        let WireValue::Bytes(bytes) = value else {
+            return None;
+        };
+        let text = std::str::from_utf8(bytes).ok()?;
+        match field {
+            1 => {
+                if !is_clean_metadata_text(text, 128) {
+                    return None;
+                }
+                key = Some(text.to_string());
+            }
+            2 => {
+                if !text.is_empty() && !is_clean_metadata_text(text, 512) {
+                    return None;
+                }
+                val = Some(text.to_string());
+            }
+            _ => return None,
+        }
+    }
+    Some((key?, val.unwrap_or_default()))
+}
+
+fn is_known_gen_kv_key(key: &str) -> bool {
+    matches!(
+        key,
+        "last_step_index"
+            | "cascade_id"
+            | "trajectory_id"
+            | "request_id"
+            | "model_enum"
+            | "root_cascade_id"
+            | "trajectory_source"
+            | "last_execution_id"
+            | "used_claude"
+    )
+}
+
+pub(crate) fn finalize_gen_metadata(
+    f19: Option<String>,
+    f21: Option<String>,
+    f22: Option<String>,
+    step_indices: Vec<(i64, i64)>,
+) -> ParsedGenMetadata {
+    let mut result = ParsedGenMetadata {
+        model: None,
+        reasoning: None,
+        step_indices,
+    };
+
+    let f21_parsed = f21.as_deref().map(extract_reasoning_from_display_label);
+    let f22_parsed = f22.as_deref().map(extract_reasoning_from_display_label);
+    let label_reasoning = f21_parsed
+        .as_ref()
+        .and_then(|(_, level)| level.clone())
+        .or_else(|| f22_parsed.as_ref().and_then(|(_, level)| level.clone()));
+
+    if let Some(raw_model) = f19 {
+        let deploy_stripped = strip_gemini_deployment_suffix(&raw_model);
+        let (base, suffix_level) = split_model_effort_suffix(
+            &deploy_stripped,
+            label_reasoning.as_deref() == Some("max"),
+        );
+        if suffix_level.is_some() {
+            result.model = Some(base);
+        } else {
+            result.model = Some(raw_model);
+        }
+        result.reasoning = label_reasoning.or(suffix_level);
+    } else if let Some((base, level)) = f21_parsed {
+        result.model = (!base.is_empty()).then_some(base);
+        result.reasoning = level.or(label_reasoning);
+    } else if let Some((base, level)) = f22_parsed {
+        result.model = (!base.is_empty()).then_some(base);
+        result.reasoning = level;
+    }
+    result
+}
+
 pub fn parse_gen_metadata(gen_idx: i64, data: &[u8]) -> ParsedGenMetadata {
-    let mut result = ParsedGenMetadata::default();
     let outer = iter_fields(data);
     let mut inner_slices = Vec::new();
     for (field, value) in &outer {
@@ -265,6 +404,7 @@ pub fn parse_gen_metadata(gen_idx: i64, data: &[u8]) -> ParsedGenMetadata {
     let mut f19: Option<String> = None;
     let mut f21: Option<String> = None;
     let mut f22: Option<String> = None;
+    let mut step_indices: Vec<(i64, i64)> = Vec::new();
 
     for (field, value) in target_fields {
         if let WireValue::Bytes(bytes) = value {
@@ -297,7 +437,7 @@ pub fn parse_gen_metadata(gen_idx: i64, data: &[u8]) -> ParsedGenMetadata {
                     if let Some((key, val)) = parse_kv_entry(bytes) {
                         if key == "last_step_index" {
                             if let Ok(idx) = val.trim().parse::<i64>() {
-                                result.step_indices.push((idx + 1, gen_idx));
+                                step_indices.push((idx + 1, gen_idx));
                             }
                         }
                     }
@@ -307,33 +447,97 @@ pub fn parse_gen_metadata(gen_idx: i64, data: &[u8]) -> ParsedGenMetadata {
         }
     }
 
-    let f21_parsed = f21.as_deref().map(extract_reasoning_from_display_label);
-    let f22_parsed = f22.as_deref().map(extract_reasoning_from_display_label);
-    let label_reasoning = f21_parsed
-        .as_ref()
-        .and_then(|(_, level)| level.clone())
-        .or_else(|| f22_parsed.as_ref().and_then(|(_, level)| level.clone()));
+    finalize_gen_metadata(f19, f21, f22, step_indices)
+}
 
-    if let Some(raw_model) = f19 {
-        let deploy_stripped = strip_gemini_deployment_suffix(&raw_model);
-        let (base, suffix_level) = split_model_effort_suffix(
-            &deploy_stripped,
-            label_reasoning.as_deref() == Some("max"),
-        );
-        if suffix_level.is_some() {
-            result.model = Some(base);
-        } else {
-            result.model = Some(raw_model);
-        }
-        result.reasoning = label_reasoning.or(suffix_level);
-    } else if let Some((base, level)) = f21_parsed {
-        result.model = (!base.is_empty()).then_some(base);
-        result.reasoning = level.or(label_reasoning);
-    } else if let Some((base, level)) = f22_parsed {
-        result.model = (!base.is_empty()).then_some(base);
-        result.reasoning = level;
+/// 从超大 `gen_metadata.data` 的尾部切片中严格提取字段 19/20/21/22。
+/// 仅当候选起点到切片末尾能零残余完整按 Protobuf 解码、且所有 KV 与模型文案合法时才采纳；
+/// 否则返回 `None` 交由流式分块解析器兜底。
+pub(crate) fn parse_gen_metadata_tail(gen_idx: i64, tail: &[u8]) -> Option<ParsedGenMetadata> {
+    if tail.len() < 4 {
+        return None;
     }
-    result
+    let mut best: Option<(usize, ParsedGenMetadata)> = None;
+
+    for pos in 0..tail.len().saturating_sub(2) {
+        let pair = [tail[pos], tail[pos + 1]];
+        if !matches!(pair, [0x9a, 0x01] | [0xa2, 0x01] | [0xaa, 0x01] | [0xb2, 0x01]) {
+            continue;
+        }
+        let Some(fields) = iter_fields_strict(&tail[pos..]) else {
+            continue;
+        };
+        if fields.iter().any(|(fn_num, _)| *fn_num < 19) {
+            continue;
+        }
+
+        let mut f19: Option<String> = None;
+        let mut f21: Option<String> = None;
+        let mut f22: Option<String> = None;
+        let mut step_indices: Vec<(i64, i64)> = Vec::new();
+        let mut known_kv_hits = 0usize;
+        let mut valid = true;
+
+        for (field, value) in fields {
+            let WireValue::Bytes(bytes) = value else {
+                continue;
+            };
+            match field {
+                19 | 21 | 22 => {
+                    let Ok(text) = std::str::from_utf8(bytes) else {
+                        valid = false;
+                        break;
+                    };
+                    let s = text.trim();
+                    if !is_clean_metadata_text(s, 200) {
+                        valid = false;
+                        break;
+                    }
+                    match field {
+                        19 => f19 = Some(s.to_string()),
+                        21 => f21 = Some(s.to_string()),
+                        22 => f22 = Some(s.to_string()),
+                        _ => {}
+                    }
+                }
+                20 => {
+                    let Some((key, val)) = parse_kv_entry_strict(bytes) else {
+                        valid = false;
+                        break;
+                    };
+                    if is_known_gen_kv_key(&key) {
+                        known_kv_hits += 1;
+                    }
+                    if key == "last_step_index" {
+                        if let Ok(idx) = val.trim().parse::<i64>() {
+                            step_indices.push((idx + 1, gen_idx));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !valid {
+            continue;
+        }
+
+        let has_model = f19.is_some() || f21.is_some() || f22.is_some();
+        let has_struct = known_kv_hits > 0 || (f19.is_some() && (f21.is_some() || f22.is_some()));
+        if !has_model || !has_struct {
+            continue;
+        }
+
+        let score = (if f19.is_some() { 1000 } else { 0 })
+            + (if f21.is_some() || f22.is_some() { 100 } else { 0 })
+            + known_kv_hits * 10
+            + step_indices.len() * 5;
+        let parsed = finalize_gen_metadata(f19, f21, f22, step_indices);
+        if best.as_ref().map_or(true, |(best_score, _)| score >= *best_score) {
+            best = Some((score, parsed));
+        }
+    }
+
+    best.map(|(_, parsed)| parsed)
 }
 
 pub fn parse_step_metadata(data: &[u8]) -> ParsedStepMetadata {

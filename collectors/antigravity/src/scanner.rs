@@ -9,10 +9,12 @@ use agent2api_collector_sdk::{
 use serde_json::{json, Value};
 
 const SQLITE_PAGE_ROWS: usize = 300;
+const MAX_SQLITE_PAGES: usize = 2000;
 const BATCH_MAX_PARSED_FILES: usize = 16;
 const BATCH_MAX_RECORDS: usize = 1500;
 
-/// 分页读取 `(idx, blob)` 表，防止单个 40 MiB+ 大对话库在一次宿主调用中突破 32 MiB 消息上限。
+/// 分页读取 `(idx, blob)` 表，防止单个大对话库在一次宿主调用中突破 32 MiB 消息上限；
+/// 若某页因体积超限失败，自动将页大小折半重试，单行仍超限时跳过该异常行以保住其余步骤。
 pub(crate) fn query_idx_blob_pages(
     db_path: &str,
     table: &str,
@@ -20,17 +22,38 @@ pub(crate) fn query_idx_blob_pages(
 ) -> Option<Vec<(i64, Vec<u8>)>> {
     let mut all = Vec::new();
     let mut last_idx: Option<i64> = None;
-    let first_sql = format!("SELECT idx, {blob_col} FROM {table} ORDER BY idx ASC LIMIT {SQLITE_PAGE_ROWS}");
-    let next_sql = format!(
-        "SELECT idx, {blob_col} FROM {table} WHERE idx > ?1 ORDER BY idx ASC LIMIT {SQLITE_PAGE_ROWS}"
-    );
-    for _page in 0..200 {
+    let mut page_limit = SQLITE_PAGE_ROWS;
+    let first_sql = format!("SELECT idx, {blob_col} FROM {table} ORDER BY idx ASC LIMIT ?1");
+    let next_sql =
+        format!("SELECT idx, {blob_col} FROM {table} WHERE idx > ?1 ORDER BY idx ASC LIMIT ?2");
+    let skip_first_sql = format!("SELECT idx FROM {table} ORDER BY idx ASC LIMIT 1");
+    let skip_next_sql = format!("SELECT idx FROM {table} WHERE idx > ?1 ORDER BY idx ASC LIMIT 1");
+
+    for _page in 0..MAX_SQLITE_PAGES {
         let qr = match last_idx {
-            None => sqlite::query_ok(db_path, &first_sql, &[]),
-            Some(cursor) => sqlite::query_ok(db_path, &next_sql, &[json!(cursor)]),
+            None => sqlite::query_ok(db_path, &first_sql, &[json!(page_limit as i64)]),
+            Some(cursor) => {
+                sqlite::query_ok(db_path, &next_sql, &[json!(cursor), json!(page_limit as i64)])
+            }
         };
         let Some(qr) = qr else {
-            return if all.is_empty() { None } else { Some(all) };
+            if page_limit > 1 {
+                page_limit = (page_limit / 2).max(1);
+                continue;
+            }
+            // 单行依然失败（例如单条 BLOB 超出 32 MiB 上限）：只跳过这一行继续读取后续行
+            let skipped = match last_idx {
+                None => sqlite::query_ok(db_path, &skip_first_sql, &[]),
+                Some(cursor) => sqlite::query_ok(db_path, &skip_next_sql, &[json!(cursor)]),
+            }
+            .and_then(|res| res.rows.first().and_then(|r| r.first()).and_then(sqlite::cell_i64));
+            match skipped {
+                Some(next) if last_idx.map_or(true, |prev| next > prev) => {
+                    last_idx = Some(next);
+                    continue;
+                }
+                _ => return if all.is_empty() { None } else { Some(all) },
+            }
         };
         let count = qr.rows.len();
         if count == 0 {
@@ -46,7 +69,7 @@ pub(crate) fn query_idx_blob_pages(
                 all.push((idx, data));
             }
         }
-        if count < SQLITE_PAGE_ROWS {
+        if count < page_limit {
             break;
         }
         match page_last {
@@ -58,10 +81,10 @@ pub(crate) fn query_idx_blob_pages(
 }
 
 use crate::account::{detect_root_email, fallback_account_label};
+use crate::gen_metadata::{load_gen_metadata, load_latest_gen_metadata};
 use crate::protobuf::{
     canonical_reasoning_level, decode_workspace_uri, extract_reasoning_from_display_label,
-    parse_gen_metadata, parse_step_metadata, split_model_effort_suffix,
-    strip_gemini_deployment_suffix,
+    parse_step_metadata, split_model_effort_suffix, strip_gemini_deployment_suffix,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -309,21 +332,18 @@ fn scan_conversation_db(
 
     let mut gen_models: HashMap<i64, (String, String)> = HashMap::new();
     let mut step_to_gen: HashMap<i64, i64> = HashMap::new();
-    if let Some(rows) = query_idx_blob_pages(db_path, "gen_metadata", "data") {
-        for (gen_idx, data) in rows {
-            let parsed = parse_gen_metadata(gen_idx, &data);
-            if parsed.model.is_some() || parsed.reasoning.is_some() {
-                gen_models.insert(
-                    gen_idx,
-                    (
-                        parsed.model.unwrap_or_default(),
-                        parsed.reasoning.unwrap_or_default(),
-                    ),
-                );
-            }
-            for (step_idx, g_idx) in parsed.step_indices {
-                step_to_gen.insert(step_idx, g_idx);
-            }
+    for (gen_idx, parsed) in load_gen_metadata(db_path) {
+        if parsed.model.is_some() || parsed.reasoning.is_some() {
+            gen_models.insert(
+                gen_idx,
+                (
+                    parsed.model.unwrap_or_default(),
+                    parsed.reasoning.unwrap_or_default(),
+                ),
+            );
+        }
+        for (step_idx, g_idx) in parsed.step_indices {
+            step_to_gen.insert(step_idx, g_idx);
         }
     }
 
@@ -351,22 +371,37 @@ fn scan_conversation_db(
 
     let resolve_model = |gen_idx: i64| -> (String, String, String) {
         if let Some((raw, reasoning)) = gen_models.get(&gen_idx) {
-            return (
-                raw.clone(),
-                strip_gemini_deployment_suffix(raw),
-                reasoning.clone(),
-            );
+            if !raw.is_empty() {
+                return (
+                    raw.clone(),
+                    strip_gemini_deployment_suffix(raw),
+                    reasoning.clone(),
+                );
+            }
+            if let Some((_, (fb_raw, fb_reasoning))) = fallback_models
+                .iter()
+                .rfind(|(idx, (r, _))| *idx <= gen_idx && !r.is_empty())
+                .or_else(|| fallback_models.iter().rfind(|(_, (r, _))| !r.is_empty()))
+            {
+                let effective_reasoning = if reasoning.is_empty() {
+                    fb_reasoning.clone()
+                } else {
+                    reasoning.clone()
+                };
+                return (
+                    fb_raw.clone(),
+                    strip_gemini_deployment_suffix(fb_raw),
+                    effective_reasoning,
+                );
+            }
+            return (String::new(), String::new(), reasoning.clone());
         }
-        if let Some((_, (raw, reasoning))) =
-            fallback_models.iter().rfind(|(idx, _)| *idx <= gen_idx)
+        if let Some((_, (raw, reasoning))) = fallback_models
+            .iter()
+            .rfind(|(idx, (r, _))| *idx <= gen_idx && !r.is_empty())
+            .or_else(|| fallback_models.iter().rfind(|(_, (r, _))| !r.is_empty()))
+            .or_else(|| fallback_models.last())
         {
-            return (
-                raw.clone(),
-                strip_gemini_deployment_suffix(raw),
-                reasoning.clone(),
-            );
-        }
-        if let Some((_, (raw, reasoning))) = fallback_models.last() {
             return (
                 raw.clone(),
                 strip_gemini_deployment_suffix(raw),
@@ -524,16 +559,12 @@ fn scan_transcript_fallback(
     };
 
     let (db_model, db_reasoning) = db_path
-        .and_then(|p| {
-            let qr = sqlite::query_ok(p, "SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 1", &[])?;
-            let row = qr.rows.first()?;
-            let idx = row.first().and_then(sqlite::cell_i64)?;
-            let data = row.get(1).and_then(sqlite::cell_bytes)?;
-            let parsed = parse_gen_metadata(idx, &data);
-            Some((
+        .and_then(load_latest_gen_metadata)
+        .map(|parsed| {
+            (
                 parsed.model.unwrap_or_default(),
                 parsed.reasoning.unwrap_or_default(),
-            ))
+            )
         })
         .unwrap_or_default();
     let norm_db_model = strip_gemini_deployment_suffix(&db_model);
