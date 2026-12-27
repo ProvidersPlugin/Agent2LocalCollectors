@@ -25,6 +25,7 @@ const PRIO_APP_STORAGE: u8 = 2;
 pub fn fallback_account_label(kind: &str) -> &'static str {
     match kind {
         "desktop" => "桌面版",
+        "desktop_isolated" => "多开窗口",
         "insiders" => "Insiders",
         "cli" => "CLI (agy)",
         "t3_acp" => "T3 Code ACP",
@@ -34,11 +35,57 @@ pub fn fallback_account_label(kind: &str) -> &'static str {
     }
 }
 
+fn normalize_match_path(path: &str) -> String {
+    let stripped = path
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!("//{rest}"))
+        .or_else(|| path.strip_prefix(r"\\?\").map(ToString::to_string))
+        .unwrap_or_else(|| path.to_string());
+    stripped
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+pub fn is_isolated_instance_path(path: &str) -> bool {
+    let norm = normalize_match_path(path);
+    norm.contains("/desktop-instances/antigravity/")
+}
+
+fn isolated_instance_prefix(path: &str, marker: &str) -> Option<String> {
+    let norm = normalize_match_path(path);
+    let idx = norm.rfind(marker)?;
+    let rest = &norm[idx + marker.len()..];
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    let prefix = norm[..idx].trim_end_matches('/');
+    (!prefix.is_empty()).then(|| prefix.to_string())
+}
+
+fn isolated_sibling_user_data(root_path: &str) -> Option<String> {
+    let trimmed = root_path.trim_end_matches(['\\', '/']);
+    let norm_lower = trimmed.replace('\\', "/").to_ascii_lowercase();
+    const MARKER: &str = "/home/.gemini/antigravity";
+    let idx = norm_lower.rfind(MARKER)?;
+    let rest = &norm_lower[idx + MARKER.len()..];
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    // `trimmed` 与 `norm_lower` 按字节一一对应（仅将 `\` 替换成 `/` 且小写 ASCII）
+    let instance_dir = trimmed.get(..idx)?;
+    (!instance_dir.is_empty()).then(|| join_path(instance_dir, "user-data"))
+}
+
 fn aux_kind_for_root(kind: &str, path: &str) -> Option<&'static str> {
     match kind {
         "desktop" => Some("account_state_desktop"),
+        "desktop_isolated" => Some("account_state_isolated"),
         "insiders" => Some("account_state_insiders"),
         "custom" | "wsl" => {
+            if is_isolated_instance_path(path) {
+                return Some("account_state_isolated");
+            }
             let lower = path.to_ascii_lowercase();
             if lower.contains("cli")
                 || lower.contains("agy-sessions")
@@ -66,12 +113,25 @@ pub fn detect_root_email(root: &DiscoveredRoot, auxiliary_roots: &[DiscoveredRoo
     let wanted_kind = aux_kind_for_root(&root.kind, &root.path);
 
     if let Some(wanted_kind) = wanted_kind {
-        let matched_aux = select_matching_aux_roots(root, auxiliary_roots, wanted_kind);
+        let mut aux_paths: Vec<String> = select_matching_aux_roots(root, auxiliary_roots, wanted_kind)
+            .into_iter()
+            .map(|aux| aux.path.clone())
+            .collect();
+        // 用户通过「自定义目录」手动添加独立多开父目录或实例目录时，若未命中自动辅助目录，
+        // 尝试只读探测同实例下的 `user-data`（若不在沙箱授权内会被宿主静默拦截，绝不串号）。
+        if aux_paths.is_empty()
+            && wanted_kind == "account_state_isolated"
+            && root.kind == "custom"
+        {
+            if let Some(sibling) = isolated_sibling_user_data(&root.path) {
+                aux_paths.push(sibling);
+            }
+        }
 
         // 先探测新版 `app_storage.json`，记录最新修改时间以便过滤已停更的旧版 1.x `state.vscdb`。
         let mut newest_app_storage_mtime: Option<i64> = None;
-        for aux in &matched_aux {
-            let storage_path = join_path(&aux.path, "app_storage.json");
+        for aux_path in &aux_paths {
+            let storage_path = join_path(aux_path, "app_storage.json");
             let Ok(stat) = fs::stat(&storage_path) else {
                 continue;
             };
@@ -93,10 +153,10 @@ pub fn detect_root_email(root: &DiscoveredRoot, auxiliary_roots: &[DiscoveredRoo
         }
 
         // 再按需探测旧版 `state.vscdb`（兼容根目录与 `User/globalStorage` 两种辅助目录形态）。
-        for aux in &matched_aux {
+        for aux_path in &aux_paths {
             let vscdb_candidates = [
-                join_segments(&aux.path, &["User", "globalStorage", "state.vscdb"]),
-                join_path(&aux.path, "state.vscdb"),
+                join_segments(aux_path, &["User", "globalStorage", "state.vscdb"]),
+                join_path(aux_path, "state.vscdb"),
             ];
             for db_path in vscdb_candidates {
                 let Ok(stat) = fs::stat(&db_path) else {
@@ -124,6 +184,21 @@ fn select_matching_aux_roots<'a>(
     auxiliary_roots: &'a [DiscoveredRoot],
     wanted_kind: &str,
 ) -> Vec<&'a DiscoveredRoot> {
+    if wanted_kind == "account_state_isolated" {
+        let Some(root_instance) = isolated_instance_prefix(&root.path, "/home/.gemini/antigravity") else {
+            return Vec::new();
+        };
+        return auxiliary_roots
+            .iter()
+            .filter(|aux| {
+                aux.exists
+                    && aux.kind == "account_state_isolated"
+                    && isolated_instance_prefix(&aux.path, "/user-data").as_deref()
+                        == Some(root_instance.as_str())
+            })
+            .collect();
+    }
+
     let want_wsl = root.kind == "wsl";
     let matched: Vec<&DiscoveredRoot> = auxiliary_roots
         .iter()
@@ -360,6 +435,71 @@ mod tests {
         assert_eq!(
             aux_kind_for_root("custom", r"C:\Users\alice\.gemini\antigravity"),
             Some("account_state_desktop")
+        );
+    }
+
+    #[test]
+    fn isolated_instance_matches_only_its_own_user_data() {
+        let root_a = DiscoveredRoot {
+            path: r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa111\home\.gemini\antigravity".to_string(),
+            kind: "desktop_isolated".to_string(),
+            kind_label: "Antigravity 多开窗口".to_string(),
+            custom: false,
+            exists: true,
+        };
+        let root_c = DiscoveredRoot {
+            path: r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\ccc333\home\.gemini\antigravity".to_string(),
+            kind: "desktop_isolated".to_string(),
+            kind_label: "Antigravity 多开窗口".to_string(),
+            custom: false,
+            exists: true,
+        };
+        let aux_roots = vec![
+            DiscoveredRoot {
+                path: r"C:\Users\alice\AppData\Roaming\Antigravity".to_string(),
+                kind: "account_state_desktop".to_string(),
+                kind_label: "Antigravity 登录状态".to_string(),
+                custom: false,
+                exists: true,
+            },
+            DiscoveredRoot {
+                path: r"\\?\C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa111\user-data".to_string(),
+                kind: "account_state_isolated".to_string(),
+                kind_label: "Antigravity 多开窗口登录状态".to_string(),
+                custom: false,
+                exists: true,
+            },
+            DiscoveredRoot {
+                path: r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\bbb222\user-data".to_string(),
+                kind: "account_state_isolated".to_string(),
+                kind_label: "Antigravity 多开窗口登录状态".to_string(),
+                custom: false,
+                exists: true,
+            },
+        ];
+
+        assert_eq!(fallback_account_label("desktop_isolated"), "多开窗口");
+        assert_eq!(
+            aux_kind_for_root(&root_a.kind, &root_a.path),
+            Some("account_state_isolated")
+        );
+        assert_eq!(
+            aux_kind_for_root("custom", &root_a.path),
+            Some("account_state_isolated")
+        );
+
+        let matched_a = select_matching_aux_roots(&root_a, &aux_roots, "account_state_isolated");
+        assert_eq!(matched_a.len(), 1);
+        assert!(matched_a[0].path.contains("aaa111"));
+
+        // 缺少同实例 user-data 时必须返回空，绝不回落到其他实例或主窗口
+        let matched_c = select_matching_aux_roots(&root_c, &aux_roots, "account_state_isolated");
+        assert!(matched_c.is_empty());
+
+        // 自定义多开目录可正确推导同实例 user-data 路径
+        assert_eq!(
+            isolated_sibling_user_data(&root_a.path).as_deref(),
+            Some(r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa111\user-data")
         );
     }
 }

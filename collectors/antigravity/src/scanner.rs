@@ -80,7 +80,7 @@ pub(crate) fn query_idx_blob_pages(
     Some(all)
 }
 
-use crate::account::{detect_root_email, fallback_account_label};
+use crate::account::{detect_root_email, fallback_account_label, is_isolated_instance_path};
 use crate::gen_metadata::{load_gen_metadata, load_latest_gen_metadata};
 use crate::protobuf::{
     canonical_reasoning_level, decode_workspace_uri, extract_reasoning_from_display_label,
@@ -272,6 +272,19 @@ fn build_record(
     } else {
         root.kind.trim()
     };
+    let clean_email = detected_email.map(str::trim).filter(|s| !s.is_empty());
+    let is_isolated = root.kind == "desktop_isolated" || is_isolated_instance_path(&root.path);
+    let (account_id, account_name) = match (is_isolated, clean_email) {
+        // 多开窗口天然一号一目录、不会切号，历史记录也直接按该实例专属邮箱归属，避免多开账号混成一团。
+        (true, Some(email)) => (
+            format!("local-direct:antigravity:{}", email.to_ascii_lowercase()),
+            email.to_string(),
+        ),
+        _ => (
+            format!("local-direct:antigravity:{kind_slug}"),
+            fallback_account_label(&root.kind).to_string(),
+        ),
+    };
 
     ScanRecord {
         source_key,
@@ -279,9 +292,9 @@ fn build_record(
         provider: "antigravity".to_string(),
         client: "Antigravity".to_string(),
         root_kind: root.kind.clone(),
-        account_id: format!("local-direct:antigravity:{kind_slug}"),
-        account_name: fallback_account_label(&root.kind).to_string(),
-        account_email_hint: detected_email.map(ToString::to_string),
+        account_id,
+        account_name,
+        account_email_hint: clean_email.map(ToString::to_string),
         model,
         client_model,
         reasoning: step.reasoning,
@@ -710,8 +723,9 @@ fn dir_exists(path: &str) -> bool {
 
 /// 将声明或自定义根目录解析为实际包含 `conversations/` 或 `brain/` 的数据根目录列表。
 ///
-/// - 标准根目录（桌面版、Insiders、CLI、T3 Code、或指向单个 Orca 会话目录）直接返回自身；
-/// - 容器目录（如 Orca `agy-sessions` 或用户手动填写的父目录，自身不含 `conversations/`/`brain/`）
+/// - 标准根目录（桌面版、多开窗口数据目录、Insiders、CLI、T3 Code、或指向单个 Orca 会话目录）直接返回自身；
+/// - 单个多开窗口实例根目录（含 `home/.gemini/antigravity`）自动定位到内部数据目录；
+/// - 容器目录（如 Orca `agy-sessions` 或用户手动填写的多开窗口父目录，自身不含 `conversations/`/`brain/`）
 ///   自动下钻一级子目录，避免受宿主单段 `*` 通配上限截断，同时保持界面仅展示父目录。
 fn resolve_scan_roots_with<FDir, FList>(
     raw_root_path: &str,
@@ -729,6 +743,10 @@ where
     if has_direct_layout(&base_path, &mut is_dir) {
         return vec![base_path];
     }
+    let nested_isolated = join_segments(&base_path, &["home", ".gemini", "antigravity"]);
+    if has_direct_layout(&nested_isolated, &mut is_dir) {
+        return vec![nested_isolated];
+    }
 
     let mut subdirs = list_subdirs(&base_path);
     subdirs.sort();
@@ -736,6 +754,11 @@ where
     for subdir in subdirs {
         if has_direct_layout(&subdir, &mut is_dir) {
             slots.push(subdir);
+        } else {
+            let sub_isolated = join_segments(&subdir, &["home", ".gemini", "antigravity"]);
+            if has_direct_layout(&sub_isolated, &mut is_dir) {
+                slots.push(sub_isolated);
+            }
         }
     }
     slots
@@ -1021,5 +1044,102 @@ mod tests {
         assert_eq!(rec.source_key, "antigravity:orca_acp:conv-123:r:resp-1");
         assert_eq!(rec.account_id, "local-direct:antigravity:orca_acp");
         assert_eq!(rec.account_name, "Orca Antigravity");
+    }
+
+    #[test]
+    fn resolve_scan_roots_supports_isolated_instance_and_parent_container() {
+        let existing: HashSet<&str> = [
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity\conversations",
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\bbb\home\.gemini\antigravity\brain",
+        ]
+        .into_iter()
+        .collect();
+
+        let single = resolve_scan_roots_with(
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa",
+            |p| existing.contains(p),
+            |_| Vec::new(),
+        );
+        assert_eq!(
+            single,
+            vec![r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity"]
+        );
+
+        let container = resolve_scan_roots_with(
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic",
+            |p| existing.contains(p),
+            |_| {
+                vec![
+                    r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\bbb".to_string(),
+                    r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\empty".to_string(),
+                    r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa".to_string(),
+                ]
+            },
+        );
+        assert_eq!(
+            container,
+            vec![
+                r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity",
+                r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\bbb\home\.gemini\antigravity",
+            ]
+        );
+    }
+
+    #[test]
+    fn build_record_sets_isolated_instance_identity_with_and_without_email() {
+        let root = DiscoveredRoot {
+            path: r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity".to_string(),
+            kind: "desktop_isolated".to_string(),
+            kind_label: "Antigravity 多开窗口".to_string(),
+            custom: false,
+            exists: true,
+        };
+        let mk_step = || ExtractedStep {
+            step_index: 1,
+            model_raw: "gemini-2.5-pro".to_string(),
+            model_norm: "gemini-2.5-pro".to_string(),
+            reasoning: "high".to_string(),
+            began_ms: Some(1_700_000_000_000),
+            first_ms: Some(1_700_000_000_500),
+            ended_ms: Some(1_700_000_001_000),
+            uncached_input: 100,
+            output: 50,
+            cache_write: 0,
+            cache_read: 20,
+            response_id: "resp-iso-1".to_string(),
+        };
+
+        let with_email = build_record(
+            &root,
+            "conv-iso",
+            None,
+            None,
+            None,
+            Some("Alice@Example.com"),
+            1_700_000_000_000,
+            mk_step(),
+        );
+        assert_eq!(with_email.root_kind, "desktop_isolated");
+        assert_eq!(with_email.source_key, "antigravity:desktop_isolated:conv-iso:r:resp-iso-1");
+        assert_eq!(with_email.account_id, "local-direct:antigravity:alice@example.com");
+        assert_eq!(with_email.account_name, "Alice@Example.com");
+        assert_eq!(
+            with_email.account_email_hint.as_deref(),
+            Some("Alice@Example.com")
+        );
+
+        let without_email = build_record(
+            &root,
+            "conv-iso",
+            None,
+            None,
+            None,
+            None,
+            1_700_000_000_000,
+            mk_step(),
+        );
+        assert_eq!(without_email.account_id, "local-direct:antigravity:desktop_isolated");
+        assert_eq!(without_email.account_name, "多开窗口");
+        assert_eq!(without_email.account_email_hint, None);
     }
 }

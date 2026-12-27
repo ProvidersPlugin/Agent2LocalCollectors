@@ -16,6 +16,14 @@
       "wsl": true
     },
     {
+      "base": "env_or_home",
+      "env": "AGENT2API_PROXY_HOME",
+      "fallbackRel": ".agent2api",
+      "rel": "runtime/desktop-instances/antigravity/classic/*/home/.gemini/antigravity",
+      "kind": "desktop_isolated",
+      "label": "Antigravity 多开窗口"
+    },
+    {
       "base": "home",
       "rel": ".gemini/antigravity-insiders",
       "kind": "insiders",
@@ -96,6 +104,15 @@
       "kind": "account_state_insiders",
       "label": "Antigravity Insiders 登录状态",
       "wsl": true,
+      "auxiliary": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "AGENT2API_PROXY_HOME",
+      "fallbackRel": ".agent2api",
+      "rel": "runtime/desktop-instances/antigravity/classic/*/user-data",
+      "kind": "account_state_isolated",
+      "label": "Antigravity 多开窗口登录状态",
       "auxiliary": true
     }
   ],

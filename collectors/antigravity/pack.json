@@ -1,8 +1,8 @@
 {
   "id": "agent2api-collector-antigravity",
   "name": "Antigravity",
-  "description": "自动读取 Antigravity 桌面版、Insiders、agy CLI、T3 Code、Orca 与 WSL 中的历史对话用量，支持按需实时预览对话内容。",
-  "version": "0.1.2",
+  "description": "自动读取 Antigravity 桌面版、多开窗口、Insiders、agy CLI、T3 Code、Orca 与 WSL 中的历史对话用量，支持按需实时预览对话内容。",
+  "version": "0.1.3",
   "category": "local_collector",
   "protocol": 1,
   "collector": {
@@ -10,7 +10,7 @@
     "name": "Antigravity",
     "defaultEnabled": true,
     "pathHint": "例如：C:\\Users\\你的名字\\.gemini\\antigravity",
-    "pathNote": "支持填 Antigravity 数据根目录、conversations / brain 子目录，或 Orca 的 agy-sessions 父目录"
+    "pathNote": "支持填 Antigravity 数据根目录、conversations / brain 子目录、多开窗口实例目录，或 Orca 的 agy-sessions 父目录"
   },
   "entry": {
     "wasm32-unknown-unknown": "antigravity.wasm"
