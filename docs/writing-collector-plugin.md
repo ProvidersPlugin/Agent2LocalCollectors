@@ -67,6 +67,7 @@ collectors/<slug>/
 ```
 
 - `category` 必须为 `"local_collector"`，`protocol` 固定为 `1`。
+- 可选 `min_app_version` / `minAppVersion`（合法 semver 字符串）用于声明最低主程序版本；**严禁在 `wasm.json` 中新增未支持的顶层字段**（否则旧主程序会因严格校验报「Wasm 权限清单格式无效」）。
 
 ### `wasm.json`
 
@@ -241,6 +242,12 @@ node scripts/build.mjs
 ---
 
 ## 6. 协议变更记录
+
+### 2026-12（3.7.7 / 后续版本）：`pack.json` 支持可选 `min_app_version` / `minAppVersion` 与分发目录版本级兼容元数据
+
+- **变更内容**：`pack.json` 新增可选字段 `min_app_version` / `minAppVersion`（合法 semver 字符串），管理后台、官网 `/api/plugins/catalog` 及社区目录（`community-plugins.json`）同步在版本级输出 `abi`、`requires`、`minAppVersion`（与特征推导值取 semver 最大值），供客户端在下载前做兼容预检拦截与跳过自动更新。**严禁在 `wasm.json` 中新增未支持的顶层字段**（否则旧主程序会因严格校验报「Wasm 权限清单格式无效」）。
+- **生效版本**：主程序 `3.7.7` 及后续版本生效客户端预检拦截与跳过自动更新（管理后台目录即刻兼容）。
+- **兼容性与迁移**：对既有用量采集插件 **100% 向后兼容**（所有新增字段均为可选，旧插件无需修改，旧客户端忽略目录新字段）。
 
 ### 2026-12（3.6.2-beta.2 之后）：开放本机采集插件三方收录与自定义源
 

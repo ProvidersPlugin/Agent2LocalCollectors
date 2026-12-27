@@ -129,6 +129,12 @@ Install the generated `.zip` locally via Agent2API → **Plugins → More action
 
 ## 5. Protocol Changelog
 
+### `3.7.7` / Later Releases — Optional `min_app_version` / `minAppVersion` in `pack.json` & Release-Level Compatibility Metadata
+
+- **What changed**: Added optional `min_app_version` / `minAppVersion` (valid semver string) in `pack.json`, alongside release-level `abi`, `requires`, and `minAppVersion` in admin feeds, website `/api/plugins/catalog`, and `community-plugins.json` (taking the semver max of explicit and feature-derived minimums) so clients can gate incompatible downloads and skip auto-updates before fetching. **Never add unsupported top-level fields to `wasm.json`** (older hosts reject unknown top-level keys during strict manifest validation).
+- **Effective from**: Client pre-download gating and auto-update skipping take effect in Agent2API `3.7.7` and later releases (admin catalog feeds support it immediately).
+- **Compatibility & migration**: 100% backward-compatible with existing collector plugins (all new fields are optional; existing plugins need no changes and older clients ignore new catalog fields).
+
 ### After `3.6.2-beta.2`: Unified Third-Party Distribution Support
 
 - **What changed**: Local usage collectors (`local_collector`) are now supported across `#agent2api-plugin` auto-discovery, direct GitHub installation, and `schemaVersion: 2` custom plugin sources, enforcing zero-network, read-only capability caps, `allowed_roots`, and two-step user confirmation.
