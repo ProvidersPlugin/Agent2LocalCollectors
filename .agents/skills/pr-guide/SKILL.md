@@ -25,8 +25,8 @@ description: Agent2LocalCollectors（ProvidersPlugin/Agent2LocalCollectors）官
 
 ## 2. 分支与版本号红线
 
-1. **目标分支（base）一律选 `beta`**：
-   - 所有 PR 必须基于最新 `beta` 切出并将 base 设为 **`beta`**，禁止向 `main` 提交 PR。
+1. **目标分支（base）一律选 `main`**：
+   - 本仓库采用单主干模式（`beta` 分支已停用），所有 PR 必须基于最新 `main` 切出并将 base 设为 **`main`**。
 2. **禁止擅自修改版本号与提交产物**：
    - 修复已有插件时不要擅自递增 `pack.json` / `Cargo.toml` 版本号；
    - 不得提交 `dist/`、`target/` 构建产物或修改 `.github/workflows/`。
@@ -72,7 +72,7 @@ description: Agent2LocalCollectors（ProvidersPlugin/Agent2LocalCollectors）官
 
 ## 6. 提交前最终核对清单
 
-- [ ] PR 目标分支（base）为 `beta`（非 `main`）
+- [ ] PR 目标分支（base）为 `main`
 - [ ] 新增采集插件或 `sdk/` 改动已提前在主程序 Issues 讨论确认
 - [ ] 只修改了目标采集器，未顺手改动无关插件，未提交 `dist/`，未擅自修改版本号
 - [ ] 严格遵守「彻底断网 + 严格只读 + 最小 `allowed_roots`」安全红线，测试样本已完全脱敏

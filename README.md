@@ -3,7 +3,7 @@
 **English** · [简体中文](./README.zh-CN.md) · [Writing a Collector Plugin](./docs/writing-collector-plugin.en.md)
 
 > [!NOTE]
-> Issues are disabled in this repository — please submit all bug reports, plugin issues, and feature discussions in the main repository: [aimod-cc/Agent2API Issues](https://github.com/aimod-cc/Agent2API/issues). Pull requests are welcome; before opening a PR, please read the [PR Guide](./.agents/skills/pr-guide/SKILL.md) (target `beta`).
+> Issues are disabled in this repository — please submit all bug reports, plugin issues, and feature discussions in the main repository: [aimod-cc/Agent2API Issues](https://github.com/aimod-cc/Agent2API/issues). Pull requests are welcome; before opening a PR, please read the [PR Guide](./.agents/skills/pr-guide/SKILL.md) (target `main`).
 
 Offline, read-only WebAssembly (`wasm32-unknown-unknown`) collector plugins for **Agent2API** Local Direct Usage Collection.
 

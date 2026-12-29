@@ -3,7 +3,7 @@
 [English](./README.md) · **简体中文** · [开发用量采集插件](./docs/writing-collector-plugin.md)
 
 > [!NOTE]
-> 本仓库已关闭 Issues，所有 Bug 反馈、插件异常与方案讨论请统一前往主程序仓库提交：[aimod-cc/Agent2API Issues](https://github.com/aimod-cc/Agent2API/issues)。欢迎按规范提交 PR，动手前请先阅读 [提 PR 指南](./.agents/skills/pr-guide/SKILL.md)（目标分支选 `beta`）。
+> 本仓库已关闭 Issues，所有 Bug 反馈、插件异常与方案讨论请统一前往主程序仓库提交：[aimod-cc/Agent2API Issues](https://github.com/aimod-cc/Agent2API/issues)。欢迎按规范提交 PR，动手前请先阅读 [提 PR 指南](./.agents/skills/pr-guide/SKILL.md)（目标分支选 `main`）。
 
 面向 **Agent2API**「本机直连采集」的跨平台离线只读 WebAssembly 采集插件仓库。
 

@@ -1,7 +1,7 @@
 <!--
 提交前请先阅读仓库内的提 PR 指南：.agents/skills/pr-guide/SKILL.md
 Before opening a PR, please read .agents/skills/pr-guide/SKILL.md.
-注意：本仓库已关闭 Issues，问题讨论请前往 aimod-cc/Agent2API Issues；PR 目标分支必须选 beta。
+注意：本仓库已关闭 Issues，问题讨论请前往 aimod-cc/Agent2API Issues；PR 目标分支请选 main。
 -->
 
 ## 改动说明 / Summary
@@ -23,7 +23,7 @@ Before opening a PR, please read .agents/skills/pr-guide/SKILL.md.
 
 ## 提交前自查 / Pre-Submission Checklist
 
-- [ ] 本 PR 目标分支（base）为 **`beta`**（非 `main`）
+- [ ] 本 PR 目标分支（base）为 **`main`**
 - [ ] 只聚焦单一目标采集插件/问题，未顺手改动无关插件，未提交 `dist/` 产物，且**未擅自修改版本号**
 - [ ] 严格遵守「彻底断网、严格只读、最小目录白名单」安全边界，未提交个人真实日志
 - [ ] Commit 记录中不包含 AI 的 `Co-Authored-By` trailer
