@@ -67,6 +67,7 @@ collectors/<slug>/
 ```
 
 - `category` 必须为 `"local_collector"`，`protocol` 固定为 `1`。
+- 可选 `min_app_version` / `minAppVersion`（合法 semver 字符串）用于声明最低主程序版本；**严禁在 `wasm.json` 中新增未支持的顶层字段**（否则旧主程序会因严格校验报「Wasm 权限清单格式无效」）。
 
 ### `wasm.json`
 
@@ -234,13 +235,19 @@ node scripts/build.mjs
 
 ### 第三方独立发布与社区收录
 
-1. **GitHub Topic 自动收录（推荐）**：将 `pack.json`（含 `"category": "local_collector"`、`protocol: 1`）与 `wasm.json`（`abi: 1`、不含网络能力、`allowed_roots` 非空）放在公开仓库根目录，发布正式 GitHub Release 并上传 `*-wasm32-unknown-unknown.zip`（≤ 16 MiB、≤ 128 个文件），再添加 GitHub Topic **`agent2api-plugin`**。
+1. **GitHub Topic 自动收录（推荐）**：将 `pack.json`（含 `"category": "local_collector"`、`protocol: 1` 及必填 `"collector": { "id", "name" }`）与 `wasm.json`（`abi: 1`、不含网络能力、`allowed_roots` 非空）放在公开仓库根目录，发布正式 GitHub Release 并上传 `*-wasm32-unknown-unknown.zip`（≤ 16 MiB、≤ 128 个文件），再添加 GitHub Topic **`agent2api-plugin`**。
 2. **GitHub 仓库直装**：用户可在安装窗口直接填写 `owner/repo` 或仓库地址，查看预设读取目录和离线只读能力后确认安装。
 3. **自建自定义插件源（`schemaVersion: 2`）**：可在公网 HTTPS JSON 清单中发布 `"category": "local_collector"` 条目，格式见[主仓库插件开发总览](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md)。
 
 ---
 
 ## 6. 协议变更记录
+
+### 2026-12（3.7.7 / 后续版本）：`pack.json` 支持可选 `min_app_version` / `minAppVersion` 与分发目录版本级兼容元数据
+
+- **变更内容**：`pack.json` 新增可选字段 `min_app_version` / `minAppVersion`（合法 semver 字符串），管理后台、官网 `/api/plugins/catalog` 及社区目录（`community-plugins.json`）同步在版本级输出 `abi`、`requires`、`minAppVersion`（与特征推导值取 semver 最大值），供客户端在下载前做兼容预检拦截与跳过自动更新。**严禁在 `wasm.json` 中新增未支持的顶层字段**（否则旧主程序会因严格校验报「Wasm 权限清单格式无效」）。
+- **生效版本**：主程序 `3.7.7` 及后续版本生效客户端预检拦截与跳过自动更新（管理后台目录即刻兼容）。
+- **兼容性与迁移**：对既有用量采集插件 **100% 向后兼容**（所有新增字段均为可选，旧插件无需修改，旧客户端忽略目录新字段）。
 
 ### 2026-12（3.6.2-beta.2 之后）：开放本机采集插件三方收录与自定义源
 

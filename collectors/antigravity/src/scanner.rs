@@ -9,10 +9,12 @@ use agent2api_collector_sdk::{
 use serde_json::{json, Value};
 
 const SQLITE_PAGE_ROWS: usize = 300;
+const MAX_SQLITE_PAGES: usize = 2000;
 const BATCH_MAX_PARSED_FILES: usize = 16;
 const BATCH_MAX_RECORDS: usize = 1500;
 
-/// 分页读取 `(idx, blob)` 表，防止单个 40 MiB+ 大对话库在一次宿主调用中突破 32 MiB 消息上限。
+/// 分页读取 `(idx, blob)` 表，防止单个大对话库在一次宿主调用中突破 32 MiB 消息上限；
+/// 若某页因体积超限失败，自动将页大小折半重试，单行仍超限时跳过该异常行以保住其余步骤。
 pub(crate) fn query_idx_blob_pages(
     db_path: &str,
     table: &str,
@@ -20,17 +22,38 @@ pub(crate) fn query_idx_blob_pages(
 ) -> Option<Vec<(i64, Vec<u8>)>> {
     let mut all = Vec::new();
     let mut last_idx: Option<i64> = None;
-    let first_sql = format!("SELECT idx, {blob_col} FROM {table} ORDER BY idx ASC LIMIT {SQLITE_PAGE_ROWS}");
-    let next_sql = format!(
-        "SELECT idx, {blob_col} FROM {table} WHERE idx > ?1 ORDER BY idx ASC LIMIT {SQLITE_PAGE_ROWS}"
-    );
-    for _page in 0..200 {
+    let mut page_limit = SQLITE_PAGE_ROWS;
+    let first_sql = format!("SELECT idx, {blob_col} FROM {table} ORDER BY idx ASC LIMIT ?1");
+    let next_sql =
+        format!("SELECT idx, {blob_col} FROM {table} WHERE idx > ?1 ORDER BY idx ASC LIMIT ?2");
+    let skip_first_sql = format!("SELECT idx FROM {table} ORDER BY idx ASC LIMIT 1");
+    let skip_next_sql = format!("SELECT idx FROM {table} WHERE idx > ?1 ORDER BY idx ASC LIMIT 1");
+
+    for _page in 0..MAX_SQLITE_PAGES {
         let qr = match last_idx {
-            None => sqlite::query_ok(db_path, &first_sql, &[]),
-            Some(cursor) => sqlite::query_ok(db_path, &next_sql, &[json!(cursor)]),
+            None => sqlite::query_ok(db_path, &first_sql, &[json!(page_limit as i64)]),
+            Some(cursor) => {
+                sqlite::query_ok(db_path, &next_sql, &[json!(cursor), json!(page_limit as i64)])
+            }
         };
         let Some(qr) = qr else {
-            return if all.is_empty() { None } else { Some(all) };
+            if page_limit > 1 {
+                page_limit = (page_limit / 2).max(1);
+                continue;
+            }
+            // 单行依然失败（例如单条 BLOB 超出 32 MiB 上限）：只跳过这一行继续读取后续行
+            let skipped = match last_idx {
+                None => sqlite::query_ok(db_path, &skip_first_sql, &[]),
+                Some(cursor) => sqlite::query_ok(db_path, &skip_next_sql, &[json!(cursor)]),
+            }
+            .and_then(|res| res.rows.first().and_then(|r| r.first()).and_then(sqlite::cell_i64));
+            match skipped {
+                Some(next) if last_idx.map_or(true, |prev| next > prev) => {
+                    last_idx = Some(next);
+                    continue;
+                }
+                _ => return if all.is_empty() { None } else { Some(all) },
+            }
         };
         let count = qr.rows.len();
         if count == 0 {
@@ -46,7 +69,7 @@ pub(crate) fn query_idx_blob_pages(
                 all.push((idx, data));
             }
         }
-        if count < SQLITE_PAGE_ROWS {
+        if count < page_limit {
             break;
         }
         match page_last {
@@ -57,11 +80,11 @@ pub(crate) fn query_idx_blob_pages(
     Some(all)
 }
 
-use crate::account::{detect_root_email, fallback_account_label};
+use crate::account::{detect_root_email, fallback_account_label, is_isolated_instance_path};
+use crate::gen_metadata::{load_gen_metadata, load_latest_gen_metadata};
 use crate::protobuf::{
     canonical_reasoning_level, decode_workspace_uri, extract_reasoning_from_display_label,
-    parse_gen_metadata, parse_step_metadata, split_model_effort_suffix,
-    strip_gemini_deployment_suffix,
+    parse_step_metadata, split_model_effort_suffix, strip_gemini_deployment_suffix,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -249,6 +272,19 @@ fn build_record(
     } else {
         root.kind.trim()
     };
+    let clean_email = detected_email.map(str::trim).filter(|s| !s.is_empty());
+    let is_isolated = root.kind == "desktop_isolated" || is_isolated_instance_path(&root.path);
+    let (account_id, account_name) = match (is_isolated, clean_email) {
+        // 多开窗口天然一号一目录、不会切号，历史记录也直接按该实例专属邮箱归属，避免多开账号混成一团。
+        (true, Some(email)) => (
+            format!("local-direct:antigravity:{}", email.to_ascii_lowercase()),
+            email.to_string(),
+        ),
+        _ => (
+            format!("local-direct:antigravity:{kind_slug}"),
+            fallback_account_label(&root.kind).to_string(),
+        ),
+    };
 
     ScanRecord {
         source_key,
@@ -256,9 +292,9 @@ fn build_record(
         provider: "antigravity".to_string(),
         client: "Antigravity".to_string(),
         root_kind: root.kind.clone(),
-        account_id: format!("local-direct:antigravity:{kind_slug}"),
-        account_name: fallback_account_label(&root.kind).to_string(),
-        account_email_hint: detected_email.map(ToString::to_string),
+        account_id,
+        account_name,
+        account_email_hint: clean_email.map(ToString::to_string),
         model,
         client_model,
         reasoning: step.reasoning,
@@ -309,21 +345,18 @@ fn scan_conversation_db(
 
     let mut gen_models: HashMap<i64, (String, String)> = HashMap::new();
     let mut step_to_gen: HashMap<i64, i64> = HashMap::new();
-    if let Some(rows) = query_idx_blob_pages(db_path, "gen_metadata", "data") {
-        for (gen_idx, data) in rows {
-            let parsed = parse_gen_metadata(gen_idx, &data);
-            if parsed.model.is_some() || parsed.reasoning.is_some() {
-                gen_models.insert(
-                    gen_idx,
-                    (
-                        parsed.model.unwrap_or_default(),
-                        parsed.reasoning.unwrap_or_default(),
-                    ),
-                );
-            }
-            for (step_idx, g_idx) in parsed.step_indices {
-                step_to_gen.insert(step_idx, g_idx);
-            }
+    for (gen_idx, parsed) in load_gen_metadata(db_path) {
+        if parsed.model.is_some() || parsed.reasoning.is_some() {
+            gen_models.insert(
+                gen_idx,
+                (
+                    parsed.model.unwrap_or_default(),
+                    parsed.reasoning.unwrap_or_default(),
+                ),
+            );
+        }
+        for (step_idx, g_idx) in parsed.step_indices {
+            step_to_gen.insert(step_idx, g_idx);
         }
     }
 
@@ -351,22 +384,37 @@ fn scan_conversation_db(
 
     let resolve_model = |gen_idx: i64| -> (String, String, String) {
         if let Some((raw, reasoning)) = gen_models.get(&gen_idx) {
-            return (
-                raw.clone(),
-                strip_gemini_deployment_suffix(raw),
-                reasoning.clone(),
-            );
+            if !raw.is_empty() {
+                return (
+                    raw.clone(),
+                    strip_gemini_deployment_suffix(raw),
+                    reasoning.clone(),
+                );
+            }
+            if let Some((_, (fb_raw, fb_reasoning))) = fallback_models
+                .iter()
+                .rfind(|(idx, (r, _))| *idx <= gen_idx && !r.is_empty())
+                .or_else(|| fallback_models.iter().rfind(|(_, (r, _))| !r.is_empty()))
+            {
+                let effective_reasoning = if reasoning.is_empty() {
+                    fb_reasoning.clone()
+                } else {
+                    reasoning.clone()
+                };
+                return (
+                    fb_raw.clone(),
+                    strip_gemini_deployment_suffix(fb_raw),
+                    effective_reasoning,
+                );
+            }
+            return (String::new(), String::new(), reasoning.clone());
         }
-        if let Some((_, (raw, reasoning))) =
-            fallback_models.iter().rfind(|(idx, _)| *idx <= gen_idx)
+        if let Some((_, (raw, reasoning))) = fallback_models
+            .iter()
+            .rfind(|(idx, (r, _))| *idx <= gen_idx && !r.is_empty())
+            .or_else(|| fallback_models.iter().rfind(|(_, (r, _))| !r.is_empty()))
+            .or_else(|| fallback_models.last())
         {
-            return (
-                raw.clone(),
-                strip_gemini_deployment_suffix(raw),
-                reasoning.clone(),
-            );
-        }
-        if let Some((_, (raw, reasoning))) = fallback_models.last() {
             return (
                 raw.clone(),
                 strip_gemini_deployment_suffix(raw),
@@ -524,16 +572,12 @@ fn scan_transcript_fallback(
     };
 
     let (db_model, db_reasoning) = db_path
-        .and_then(|p| {
-            let qr = sqlite::query_ok(p, "SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 1", &[])?;
-            let row = qr.rows.first()?;
-            let idx = row.first().and_then(sqlite::cell_i64)?;
-            let data = row.get(1).and_then(sqlite::cell_bytes)?;
-            let parsed = parse_gen_metadata(idx, &data);
-            Some((
+        .and_then(load_latest_gen_metadata)
+        .map(|parsed| {
+            (
                 parsed.model.unwrap_or_default(),
                 parsed.reasoning.unwrap_or_default(),
-            ))
+            )
         })
         .unwrap_or_default();
     let norm_db_model = strip_gemini_deployment_suffix(&db_model);
@@ -673,6 +717,68 @@ fn lookup_file_state<'a>(
     None
 }
 
+fn dir_exists(path: &str) -> bool {
+    fs::stat(path).ok().is_some_and(|s| s.exists && s.is_dir)
+}
+
+/// 将声明或自定义根目录解析为实际包含 `conversations/` 或 `brain/` 的数据根目录列表。
+///
+/// - 标准根目录（桌面版、多开窗口数据目录、Insiders、CLI、T3 Code、或指向单个 Orca 会话目录）直接返回自身；
+/// - 单个多开窗口实例根目录（含 `home/.gemini/antigravity`）自动定位到内部数据目录；
+/// - 容器目录（如 Orca `agy-sessions` 或用户手动填写的多开窗口父目录，自身不含 `conversations/`/`brain/`）
+///   自动下钻一级子目录，避免受宿主单段 `*` 通配上限截断，同时保持界面仅展示父目录。
+fn resolve_scan_roots_with<FDir, FList>(
+    raw_root_path: &str,
+    mut is_dir: FDir,
+    mut list_subdirs: FList,
+) -> Vec<String>
+where
+    FDir: FnMut(&str) -> bool,
+    FList: FnMut(&str) -> Vec<String>,
+{
+    let base_path = normalize_root_path(raw_root_path);
+    let has_direct_layout = |dir: &str, check: &mut FDir| -> bool {
+        check(&join_path(dir, "conversations")) || check(&join_path(dir, "brain"))
+    };
+    if has_direct_layout(&base_path, &mut is_dir) {
+        return vec![base_path];
+    }
+    let nested_isolated = join_segments(&base_path, &["home", ".gemini", "antigravity"]);
+    if has_direct_layout(&nested_isolated, &mut is_dir) {
+        return vec![nested_isolated];
+    }
+
+    let mut subdirs = list_subdirs(&base_path);
+    subdirs.sort();
+    let mut slots = Vec::new();
+    for subdir in subdirs {
+        if has_direct_layout(&subdir, &mut is_dir) {
+            slots.push(subdir);
+        } else {
+            let sub_isolated = join_segments(&subdir, &["home", ".gemini", "antigravity"]);
+            if has_direct_layout(&sub_isolated, &mut is_dir) {
+                slots.push(sub_isolated);
+            }
+        }
+    }
+    slots
+}
+
+fn resolve_scan_roots(root: &DiscoveredRoot) -> Vec<String> {
+    resolve_scan_roots_with(
+        &root.path,
+        dir_exists,
+        |dir| match fs::list_dir(dir, false, None) {
+            Ok(entries) => entries
+                .into_iter()
+                .filter(|e| e.is_dir)
+                .map(|e| e.path)
+                .collect(),
+            Err(_) => Vec::new(),
+        },
+    )
+}
+
 pub fn scan(input: ScanInput) -> ScanOutput {
     let mut output = ScanOutput::default();
     let mut parsed_files = 0usize;
@@ -683,142 +789,357 @@ pub fn scan(input: ScanInput) -> ScanOutput {
     };
 
     for root in input.roots.into_iter().filter(|r| r.exists) {
-        let base_path = normalize_root_path(&root.path);
-        let mut summaries_cache: Option<HashMap<String, ConversationSummaryMeta>> = None;
-        let mut detected_email_cache: Option<Option<String>> = None;
-        let mut handled_convs = HashSet::new();
+        for base_path in resolve_scan_roots(&root) {
+            let slot_root = if base_path == root.path {
+                root.clone()
+            } else {
+                let mut cloned = root.clone();
+                cloned.path = base_path.clone();
+                cloned
+            };
+            let mut summaries_cache: Option<HashMap<String, ConversationSummaryMeta>> = None;
+            let mut detected_email_cache: Option<Option<String>> = None;
+            let mut handled_convs = HashSet::new();
 
-        let conv_dir = join_path(&base_path, "conversations");
-        if let Ok(mut entries) = fs::list_dir(&conv_dir, false, Some("db")) {
-            entries.sort_by(|a, b| a.path.cmp(&b.path));
-            for entry in entries {
-                if !entry.is_file {
-                    continue;
-                }
-                let conv_id = file_stem(&entry.path).to_string();
-                if conv_id.is_empty() {
-                    continue;
-                }
-                handled_convs.insert(conv_id.clone());
-                let prev = lookup_file_state(&input.file_states, &entry.path);
-                // 已有有效水位且 `.db`（含 `-wal`）未变化时直接跳过，避免对数百个历史目录重复 `fs::stat` 和查摘要库。
-                if !input.force_rescan
-                    && prev.is_some_and(|p| p.last_step_idx >= 0)
-                    && db_unchanged(&entry.path, prev, false)
-                {
-                    continue;
-                }
-                let budget_reached = !output.file_updates.is_empty()
-                    && (parsed_files >= BATCH_MAX_PARSED_FILES
-                        || output.items.len() >= BATCH_MAX_RECORDS);
-                if budget_reached {
-                    if db_unchanged(&entry.path, prev, input.force_rescan) {
+            let conv_dir = join_path(&base_path, "conversations");
+            if let Ok(mut entries) = fs::list_dir(&conv_dir, false, Some("db")) {
+                entries.sort_by(|a, b| a.path.cmp(&b.path));
+                for entry in entries {
+                    if !entry.is_file {
                         continue;
                     }
-                    output.has_more = true;
-                    return output;
-                }
+                    let conv_id = file_stem(&entry.path).to_string();
+                    if conv_id.is_empty() {
+                        continue;
+                    }
+                    handled_convs.insert(conv_id.clone());
+                    let prev = lookup_file_state(&input.file_states, &entry.path);
+                    // 已有有效水位且 `.db`（含 `-wal`）未变化时直接跳过，避免对数百个历史目录重复 `fs::stat` 和查摘要库。
+                    if !input.force_rescan
+                        && prev.is_some_and(|p| p.last_step_idx >= 0)
+                        && db_unchanged(&entry.path, prev, false)
+                    {
+                        continue;
+                    }
+                    let budget_reached = !output.file_updates.is_empty()
+                        && (parsed_files >= BATCH_MAX_PARSED_FILES
+                            || output.items.len() >= BATCH_MAX_RECORDS);
+                    if budget_reached {
+                        if db_unchanged(&entry.path, prev, input.force_rescan) {
+                            continue;
+                        }
+                        output.has_more = true;
+                        return output;
+                    }
 
-                let summaries =
-                    summaries_cache.get_or_insert_with(|| load_conversation_summaries(&base_path));
-                let detected_email = detected_email_cache
-                    .get_or_insert_with(|| detect_root_email(&root, &input.auxiliary_roots))
-                    .as_deref();
-                let summary = summaries.get(&conv_id);
-                let transcript = find_transcript_path(&base_path, &conv_id);
+                    let summaries =
+                        summaries_cache.get_or_insert_with(|| load_conversation_summaries(&base_path));
+                    let detected_email = detected_email_cache
+                        .get_or_insert_with(|| detect_root_email(&slot_root, &input.auxiliary_roots))
+                        .as_deref();
+                    let summary = summaries.get(&conv_id);
+                    let transcript = find_transcript_path(&base_path, &conv_id);
 
-                let (mut items, file_update, saw_usage_in_db, did_parse) = scan_conversation_db(
-                    &root,
-                    &entry.path,
-                    &conv_id,
-                    summary,
-                    transcript.as_deref(),
-                    detected_email,
-                    prev,
-                    input.force_rescan,
-                    now_ms,
-                );
-                if did_parse {
-                    parsed_files += 1;
-                }
-                output.items.append(&mut items);
-                if let Some(upd) = file_update {
-                    output.file_updates.push(upd);
-                }
+                    let (mut items, file_update, saw_usage_in_db, did_parse) = scan_conversation_db(
+                        &slot_root,
+                        &entry.path,
+                        &conv_id,
+                        summary,
+                        transcript.as_deref(),
+                        detected_email,
+                        prev,
+                        input.force_rescan,
+                        now_ms,
+                    );
+                    if did_parse {
+                        parsed_files += 1;
+                    }
+                    output.items.append(&mut items);
+                    if let Some(upd) = file_update {
+                        output.file_updates.push(upd);
+                    }
 
-                if !saw_usage_in_db {
-                    if let Some(tp) = transcript.as_deref() {
-                        let tp_prev = lookup_file_state(&input.file_states, tp);
-                        let (mut t_items, t_update) = scan_transcript_fallback(
-                            &root,
-                            &conv_id,
-                            summary,
-                            Some(&entry.path),
-                            tp,
-                            detected_email,
-                            tp_prev,
-                            input.force_rescan,
-                            now_ms,
-                        );
-                        output.items.append(&mut t_items);
-                        if let Some(upd) = t_update {
-                            output.file_updates.push(upd);
+                    if !saw_usage_in_db {
+                        if let Some(tp) = transcript.as_deref() {
+                            let tp_prev = lookup_file_state(&input.file_states, tp);
+                            let (mut t_items, t_update) = scan_transcript_fallback(
+                                &slot_root,
+                                &conv_id,
+                                summary,
+                                Some(&entry.path),
+                                tp,
+                                detected_email,
+                                tp_prev,
+                                input.force_rescan,
+                                now_ms,
+                            );
+                            output.items.append(&mut t_items);
+                            if let Some(upd) = t_update {
+                                output.file_updates.push(upd);
+                            }
                         }
                     }
                 }
             }
-        }
 
-        let brain_dir = join_path(&base_path, "brain");
-        if let Ok(mut entries) = fs::list_dir(&brain_dir, false, None) {
-            entries.sort_by(|a, b| a.name.cmp(&b.name));
-            for entry in entries {
-                if !entry.is_dir {
-                    continue;
-                }
-                let conv_id = entry.name;
-                if conv_id.is_empty() || handled_convs.contains(&conv_id) {
-                    continue;
-                }
-                let Some(tp) = find_transcript_path(&base_path, &conv_id) else {
-                    continue;
-                };
-                let tp_prev = lookup_file_state(&input.file_states, &tp);
-                if plain_unchanged(&tp, tp_prev, input.force_rescan) {
-                    continue;
-                }
-                let budget_reached = !output.file_updates.is_empty()
-                    && (parsed_files >= BATCH_MAX_PARSED_FILES
-                        || output.items.len() >= BATCH_MAX_RECORDS);
-                if budget_reached {
-                    output.has_more = true;
-                    return output;
-                }
-                let summaries =
-                    summaries_cache.get_or_insert_with(|| load_conversation_summaries(&base_path));
-                let detected_email = detected_email_cache
-                    .get_or_insert_with(|| detect_root_email(&root, &input.auxiliary_roots))
-                    .as_deref();
-                let summary = summaries.get(&conv_id);
-                let (mut t_items, t_update) = scan_transcript_fallback(
-                    &root,
-                    &conv_id,
-                    summary,
-                    None,
-                    &tp,
-                    detected_email,
-                    tp_prev,
-                    input.force_rescan,
-                    now_ms,
-                );
-                output.items.append(&mut t_items);
-                if let Some(upd) = t_update {
-                    parsed_files += 1;
-                    output.file_updates.push(upd);
+            let brain_dir = join_path(&base_path, "brain");
+            if let Ok(mut entries) = fs::list_dir(&brain_dir, false, None) {
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                for entry in entries {
+                    if !entry.is_dir {
+                        continue;
+                    }
+                    let conv_id = entry.name;
+                    if conv_id.is_empty() || handled_convs.contains(&conv_id) {
+                        continue;
+                    }
+                    let Some(tp) = find_transcript_path(&base_path, &conv_id) else {
+                        continue;
+                    };
+                    let tp_prev = lookup_file_state(&input.file_states, &tp);
+                    if plain_unchanged(&tp, tp_prev, input.force_rescan) {
+                        continue;
+                    }
+                    let budget_reached = !output.file_updates.is_empty()
+                        && (parsed_files >= BATCH_MAX_PARSED_FILES
+                            || output.items.len() >= BATCH_MAX_RECORDS);
+                    if budget_reached {
+                        output.has_more = true;
+                        return output;
+                    }
+                    let summaries =
+                        summaries_cache.get_or_insert_with(|| load_conversation_summaries(&base_path));
+                    let detected_email = detected_email_cache
+                        .get_or_insert_with(|| detect_root_email(&slot_root, &input.auxiliary_roots))
+                        .as_deref();
+                    let summary = summaries.get(&conv_id);
+                    let (mut t_items, t_update) = scan_transcript_fallback(
+                        &slot_root,
+                        &conv_id,
+                        summary,
+                        None,
+                        &tp,
+                        detected_email,
+                        tp_prev,
+                        input.force_rescan,
+                        now_ms,
+                    );
+                    output.items.append(&mut t_items);
+                    if let Some(upd) = t_update {
+                        parsed_files += 1;
+                        output.file_updates.push(upd);
+                    }
                 }
             }
         }
     }
 
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_scan_roots_keeps_direct_root_without_descending() {
+        let existing: HashSet<&str> = [
+            r"C:\Users\alice\.gemini\antigravity\conversations",
+            r"C:\Users\alice\.gemini\antigravity\nested\conversations",
+        ]
+        .into_iter()
+        .collect();
+        let mut list_called = false;
+        let resolved = resolve_scan_roots_with(
+            r"C:\Users\alice\.gemini\antigravity",
+            |p| existing.contains(p),
+            |_| {
+                list_called = true;
+                vec![r"C:\Users\alice\.gemini\antigravity\nested".to_string()]
+            },
+        );
+        assert!(!list_called);
+        assert_eq!(resolved, vec![r"C:\Users\alice\.gemini\antigravity"]);
+    }
+
+    #[test]
+    fn resolve_scan_roots_expands_orca_agy_sessions_container() {
+        let existing: HashSet<&str> = [
+            r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\slot-b\conversations",
+            r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\slot-a\brain",
+        ]
+        .into_iter()
+        .collect();
+        let resolved = resolve_scan_roots_with(
+            r"C:\Users\alice\AppData\Roaming\orca\agy-sessions",
+            |p| existing.contains(p),
+            |dir| {
+                assert_eq!(dir, r"C:\Users\alice\AppData\Roaming\orca\agy-sessions");
+                vec![
+                    r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\slot-b".to_string(),
+                    r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\empty-slot".to_string(),
+                    r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\slot-a".to_string(),
+                ]
+            },
+        );
+        assert_eq!(
+            resolved,
+            vec![
+                r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\slot-a",
+                r"C:\Users\alice\AppData\Roaming\orca\agy-sessions\slot-b",
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_scan_roots_normalizes_conversations_subdir() {
+        let existing: HashSet<&str> =
+            ["/home/alice/.config/orca/agy-sessions/hash1/conversations"]
+                .into_iter()
+                .collect();
+        let resolved = resolve_scan_roots_with(
+            "/home/alice/.config/orca/agy-sessions/hash1/conversations",
+            |p| existing.contains(p),
+            |_| Vec::new(),
+        );
+        assert_eq!(
+            resolved,
+            vec!["/home/alice/.config/orca/agy-sessions/hash1"]
+        );
+    }
+
+    #[test]
+    fn build_record_sets_orca_acp_identity() {
+        let root = DiscoveredRoot {
+            path: "/home/alice/.config/orca/agy-sessions/hash1".to_string(),
+            kind: "orca_acp".to_string(),
+            kind_label: "Orca Antigravity".to_string(),
+            custom: false,
+            exists: true,
+        };
+        let rec = build_record(
+            &root,
+            "conv-123",
+            None,
+            Some("/home/alice/.config/orca/agy-sessions/hash1/conversations/conv-123.db"),
+            None,
+            None,
+            1_700_000_000_000,
+            ExtractedStep {
+                step_index: 1,
+                model_raw: "gemini-2.5-pro".to_string(),
+                model_norm: "gemini-2.5-pro".to_string(),
+                reasoning: "high".to_string(),
+                began_ms: Some(1_700_000_000_000),
+                first_ms: Some(1_700_000_000_500),
+                ended_ms: Some(1_700_000_001_000),
+                uncached_input: 100,
+                output: 50,
+                cache_write: 0,
+                cache_read: 20,
+                response_id: "resp-1".to_string(),
+            },
+        );
+        assert_eq!(rec.root_kind, "orca_acp");
+        assert_eq!(rec.source_key, "antigravity:orca_acp:conv-123:r:resp-1");
+        assert_eq!(rec.account_id, "local-direct:antigravity:orca_acp");
+        assert_eq!(rec.account_name, "Orca Antigravity");
+    }
+
+    #[test]
+    fn resolve_scan_roots_supports_isolated_instance_and_parent_container() {
+        let existing: HashSet<&str> = [
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity\conversations",
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\bbb\home\.gemini\antigravity\brain",
+        ]
+        .into_iter()
+        .collect();
+
+        let single = resolve_scan_roots_with(
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa",
+            |p| existing.contains(p),
+            |_| Vec::new(),
+        );
+        assert_eq!(
+            single,
+            vec![r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity"]
+        );
+
+        let container = resolve_scan_roots_with(
+            r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic",
+            |p| existing.contains(p),
+            |_| {
+                vec![
+                    r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\bbb".to_string(),
+                    r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\empty".to_string(),
+                    r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa".to_string(),
+                ]
+            },
+        );
+        assert_eq!(
+            container,
+            vec![
+                r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity",
+                r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\bbb\home\.gemini\antigravity",
+            ]
+        );
+    }
+
+    #[test]
+    fn build_record_sets_isolated_instance_identity_with_and_without_email() {
+        let root = DiscoveredRoot {
+            path: r"C:\Users\alice\.agent2api\runtime\desktop-instances\antigravity\classic\aaa\home\.gemini\antigravity".to_string(),
+            kind: "desktop_isolated".to_string(),
+            kind_label: "Antigravity 多开窗口".to_string(),
+            custom: false,
+            exists: true,
+        };
+        let mk_step = || ExtractedStep {
+            step_index: 1,
+            model_raw: "gemini-2.5-pro".to_string(),
+            model_norm: "gemini-2.5-pro".to_string(),
+            reasoning: "high".to_string(),
+            began_ms: Some(1_700_000_000_000),
+            first_ms: Some(1_700_000_000_500),
+            ended_ms: Some(1_700_000_001_000),
+            uncached_input: 100,
+            output: 50,
+            cache_write: 0,
+            cache_read: 20,
+            response_id: "resp-iso-1".to_string(),
+        };
+
+        let with_email = build_record(
+            &root,
+            "conv-iso",
+            None,
+            None,
+            None,
+            Some("Alice@Example.com"),
+            1_700_000_000_000,
+            mk_step(),
+        );
+        assert_eq!(with_email.root_kind, "desktop_isolated");
+        assert_eq!(with_email.source_key, "antigravity:desktop_isolated:conv-iso:r:resp-iso-1");
+        assert_eq!(with_email.account_id, "local-direct:antigravity:alice@example.com");
+        assert_eq!(with_email.account_name, "Alice@Example.com");
+        assert_eq!(
+            with_email.account_email_hint.as_deref(),
+            Some("Alice@Example.com")
+        );
+
+        let without_email = build_record(
+            &root,
+            "conv-iso",
+            None,
+            None,
+            None,
+            None,
+            1_700_000_000_000,
+            mk_step(),
+        );
+        assert_eq!(without_email.account_id, "local-direct:antigravity:desktop_isolated");
+        assert_eq!(without_email.account_name, "多开窗口");
+        assert_eq!(without_email.account_email_hint, None);
+    }
 }

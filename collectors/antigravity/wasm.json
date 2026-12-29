@@ -16,6 +16,14 @@
       "wsl": true
     },
     {
+      "base": "env_or_home",
+      "env": "AGENT2API_PROXY_HOME",
+      "fallbackRel": ".agent2api",
+      "rel": "runtime/desktop-instances/antigravity/classic/*/home/.gemini/antigravity",
+      "kind": "desktop_isolated",
+      "label": "Antigravity 多开窗口"
+    },
+    {
       "base": "home",
       "rel": ".gemini/antigravity-insiders",
       "kind": "insiders",
@@ -47,6 +55,27 @@
     },
     {
       "base": "app_config",
+      "rel": "orca/agy-sessions",
+      "kind": "orca_acp",
+      "label": "Orca Antigravity",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
+      "rel": "Orca/agy-sessions",
+      "kind": "orca_acp",
+      "label": "Orca Antigravity",
+      "wsl": true
+    },
+    {
+      "base": "home",
+      "rel": ".orca/agy-sessions",
+      "kind": "orca_acp",
+      "label": "Orca Antigravity",
+      "wsl": true
+    },
+    {
+      "base": "app_config",
       "rel": "Antigravity",
       "kind": "account_state_desktop",
       "label": "Antigravity 登录状态",
@@ -75,6 +104,15 @@
       "kind": "account_state_insiders",
       "label": "Antigravity Insiders 登录状态",
       "wsl": true,
+      "auxiliary": true
+    },
+    {
+      "base": "env_or_home",
+      "env": "AGENT2API_PROXY_HOME",
+      "fallbackRel": ".agent2api",
+      "rel": "runtime/desktop-instances/antigravity/classic/*/user-data",
+      "kind": "account_state_isolated",
+      "label": "Antigravity 多开窗口登录状态",
       "auxiliary": true
     }
   ],

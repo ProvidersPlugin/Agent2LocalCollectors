@@ -1,5 +1,6 @@
 mod account;
 mod backfill;
+mod gen_metadata;
 mod preview;
 mod protobuf;
 mod scanner;

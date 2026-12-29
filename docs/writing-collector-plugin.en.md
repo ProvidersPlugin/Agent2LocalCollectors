@@ -43,18 +43,24 @@ Reference collectors: [`collectors/claude-code`](../collectors/claude-code), [`c
 
 ```json
 {
-  "id": "agent2api-collector-mytool",
+  "id": "mytool-collector",
   "name": "MyTool",
   "description": "Collect local model calls and token usage from MyTool logs (offline, read-only).",
   "version": "0.1.0",
   "protocol": 1,
   "category": "local_collector",
-  "license": "AGPL-3.0-only",
+  "collector": {
+    "id": "mytool",
+    "name": "MyTool",
+    "defaultEnabled": true,
+    "pathHint": "e.g. ~/.mytool",
+    "pathNote": "Supports MyTool root directory or sessions subdirectory"
+  },
   "entry": {
     "wasm32-unknown-unknown": "mytool.wasm"
   },
   "icons": "assets",
-  "homepage": "https://github.com/ProvidersPlugin/Agent2LocalCollectors"
+  "homepage": "https://github.com/owner/mytool-collector"
 }
 ```
 
@@ -116,12 +122,18 @@ Install the generated `.zip` locally via Agent2API → **Plugins → More action
 
 ### Third-Party Distribution
 
-- **GitHub Topic Auto-Discovery**: Keep `pack.json` (`"category": "local_collector"`, `protocol: 1`) and `wasm.json` (`abi: 1`, zero `origins`, only read-only caps, non-empty `allowed_roots`) at the repo root, publish a formal GitHub Release attaching `*-wasm32-unknown-unknown.zip` (≤ 16 MiB, ≤ 128 entries), and add topic **`agent2api-plugin`**.
+- **GitHub Topic Auto-Discovery**: Keep `pack.json` (`"category": "local_collector"`, `protocol: 1`, required `collector: { id, name }`) and `wasm.json` (`abi: 1`, zero `origins`, only read-only caps, non-empty `allowed_roots`) at the repo root, publish a formal GitHub Release attaching `*-wasm32-unknown-unknown.zip` (≤ 16 MiB, ≤ 128 entries), and add topic **`agent2api-plugin`**.
 - **Direct GitHub Install & Custom Plugin Source**: Users can install from `owner/repo` directly or subscribe via a `schemaVersion: 2` HTTPS catalog JSON (see [Plugin Development Overview](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md)).
 
 ---
 
 ## 5. Protocol Changelog
+
+### `3.7.7` / Later Releases — Optional `min_app_version` / `minAppVersion` in `pack.json` & Release-Level Compatibility Metadata
+
+- **What changed**: Added optional `min_app_version` / `minAppVersion` (valid semver string) in `pack.json`, alongside release-level `abi`, `requires`, and `minAppVersion` in admin feeds, website `/api/plugins/catalog`, and `community-plugins.json` (taking the semver max of explicit and feature-derived minimums) so clients can gate incompatible downloads and skip auto-updates before fetching. **Never add unsupported top-level fields to `wasm.json`** (older hosts reject unknown top-level keys during strict manifest validation).
+- **Effective from**: Client pre-download gating and auto-update skipping take effect in Agent2API `3.7.7` and later releases (admin catalog feeds support it immediately).
+- **Compatibility & migration**: 100% backward-compatible with existing collector plugins (all new fields are optional; existing plugins need no changes and older clients ignore new catalog fields).
 
 ### After `3.6.2-beta.2`: Unified Third-Party Distribution Support
 
