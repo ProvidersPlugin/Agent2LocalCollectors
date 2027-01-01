@@ -129,6 +129,12 @@ Install the generated `.zip` locally via Agent2API → **Plugins → More action
 
 ## 5. Protocol Changelog
 
+### `3.8.0` — Optional Allowlisted Creator `funding` Links
+
+- **What changed**: `pack.json` accepts optional `funding` links (string, `{ "url", "label"? }`, or up to 3 allowlisted sponsorship URLs across GitHub Sponsors, Afdian, Ko-fi, Buy Me a Coffee, Open Collective, Patreon, Liberapay, Polar; with `.github/FUNDING.yml` fallback during community discovery). Rendered inside the collector details dialog only, respecting admin-side hide overrides.
+- **Effective from**: Agent2API `3.8.0` (built-in Skill `1.0.18`).
+- **Compatibility & migration**: **100% backward-compatible** with existing collector plugins; older hosts safely ignore `funding`.
+
 ### `3.7.7` / Later Releases — Optional `min_app_version` / `minAppVersion` in `pack.json` & Release-Level Compatibility Metadata
 
 - **What changed**: Added optional `min_app_version` / `minAppVersion` (valid semver string) in `pack.json`, alongside release-level `abi`, `requires`, and `minAppVersion` in admin feeds, website `/api/plugins/catalog`, and `community-plugins.json` (taking the semver max of explicit and feature-derived minimums) so clients can gate incompatible downloads and skip auto-updates before fetching. **Never add unsupported top-level fields to `wasm.json`** (older hosts reject unknown top-level keys during strict manifest validation).

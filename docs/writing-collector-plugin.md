@@ -243,6 +243,12 @@ node scripts/build.mjs
 
 ## 6. 协议变更记录
 
+### 2027-01（3.8.0）：支持可选白名单创作者赞助入口（`funding`）
+
+- **变更内容**：`pack.json` 新增可选 `funding` 字段（支持单个 URL、`{ "url", "label"? }` 或最多 3 条数组，仅放行 GitHub Sponsors、爱发电、Ko-fi、Buy Me a Coffee、Open Collective、Patreon、Liberapay、Polar 白名单；社区巡检未声明时自动读取 `.github/FUNDING.yml`）。客户端仅在采集插件详情页底部展示「支持作者」入口，管理后台可随时按插件或仓库隐藏。
+- **生效版本**：主程序 `3.8.0` 及内置「Agent2API 插件制作」Skill（`1.0.18`）。
+- **兼容性与迁移**：**100% 向后兼容旧插件**，旧主程序自动忽略 `funding`。
+
 ### 2026-12（3.7.7 / 后续版本）：`pack.json` 支持可选 `min_app_version` / `minAppVersion` 与分发目录版本级兼容元数据
 
 - **变更内容**：`pack.json` 新增可选字段 `min_app_version` / `minAppVersion`（合法 semver 字符串），管理后台、官网 `/api/plugins/catalog` 及社区目录（`community-plugins.json`）同步在版本级输出 `abi`、`requires`、`minAppVersion`（与特征推导值取 semver 最大值），供客户端在下载前做兼容预检拦截与跳过自动更新。**严禁在 `wasm.json` 中新增未支持的顶层字段**（否则旧主程序会因严格校验报「Wasm 权限清单格式无效」）。
